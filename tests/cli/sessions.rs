@@ -312,6 +312,60 @@ fn integration_commands_run_locally_when_server_is_missing() {
 }
 
 #[test]
+fn freebuff_integration_commands_run_locally_when_server_is_missing() {
+    let base = unique_test_dir();
+    let home_dir = base.join("home");
+    fs::create_dir_all(&home_dir).unwrap();
+
+    let runtime_dir = base.join("runtime");
+    fs::create_dir_all(&runtime_dir).unwrap();
+    register_runtime_dir(&runtime_dir);
+    let missing_socket = runtime_dir.join("missing.sock");
+
+    let expected_reporter = home_dir
+        .join(".agents")
+        .join("herdr-freebuff")
+        .join("herdr-agent-state.ts");
+    assert!(!expected_reporter.exists());
+
+    let integration_install = Command::new(env!("CARGO_BIN_EXE_herdr"))
+        .args(["integration", "install", "freebuff"])
+        .env("HERDR_SOCKET_PATH", &missing_socket)
+        .env("HOME", &home_dir)
+        .env_remove("FREEBUFF_CONFIG_DIR")
+        .output()
+        .unwrap();
+    assert_eq!(integration_install.status.code(), Some(0));
+    let reporter = fs::read_to_string(&expected_reporter).unwrap();
+    assert!(reporter.contains("// HERDR_INTEGRATION_ID=freebuff"));
+    assert!(reporter.contains("// HERDR_INTEGRATION_VERSION=1"));
+
+    let integration_status = Command::new(env!("CARGO_BIN_EXE_herdr"))
+        .args(["integration", "status"])
+        .env("HERDR_SOCKET_PATH", &missing_socket)
+        .env("HOME", &home_dir)
+        .env_remove("FREEBUFF_CONFIG_DIR")
+        .output()
+        .unwrap();
+    assert_eq!(integration_status.status.code(), Some(0));
+    let status_stdout = String::from_utf8_lossy(&integration_status.stdout);
+    assert!(status_stdout.contains("freebuff: current (v1)"));
+
+    let integration_uninstall = Command::new(env!("CARGO_BIN_EXE_herdr"))
+        .args(["integration", "uninstall", "freebuff"])
+        .env("HERDR_SOCKET_PATH", &missing_socket)
+        .env("HOME", &home_dir)
+        .env_remove("FREEBUFF_CONFIG_DIR")
+        .output()
+        .unwrap();
+    assert_eq!(integration_uninstall.status.code(), Some(0));
+    assert!(!expected_reporter.exists());
+    assert!(!home_dir.join(".agents").join("herdr-freebuff").exists());
+
+    cleanup_test_base(&base);
+}
+
+#[test]
 fn integration_status_outdated_only_prints_action_for_legacy_install() {
     let base = unique_test_dir();
     let home_dir = base.join("home");

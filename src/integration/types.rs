@@ -279,6 +279,19 @@ pub(crate) struct HermesUninstallResult {
 }
 
 #[derive(Debug)]
+pub(crate) struct FreebuffInstallPaths {
+    pub agent_state_path: PathBuf,
+}
+
+#[derive(Debug)]
+pub(crate) struct FreebuffUninstallResult {
+    pub agent_dir: PathBuf,
+    pub agent_state_path: PathBuf,
+    pub removed_file: bool,
+    pub removed_dir: bool,
+}
+
+#[derive(Debug)]
 pub(crate) struct AntigravityCliInstallPaths {
     pub hook_path: PathBuf,
     pub hooks_path: PathBuf,
