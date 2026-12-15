@@ -1192,6 +1192,7 @@ fn spawn_basic_detection_task(
                 }
             }
 
+            let terminal_title = terminal.terminal_title();
             refresh_native_freebuff_session(
                 pane_id,
                 pid,
@@ -1199,6 +1200,7 @@ fn spawn_basic_detection_task(
                 agent,
                 agent_changed || process_group_changed,
                 now,
+                terminal_title.as_deref(),
                 &mut native_freebuff_capture,
                 &state_events,
             )
@@ -3240,6 +3242,7 @@ impl PaneRuntime {
                         }
                     }
 
+                    let terminal_title = terminal.terminal_title();
                     refresh_native_freebuff_session(
                         pane_id,
                         pid,
@@ -3247,6 +3250,7 @@ impl PaneRuntime {
                         agent,
                         agent_changed || process_group_changed,
                         now,
+                        terminal_title.as_deref(),
                         &mut native_freebuff_capture,
                         &state_events,
                     )

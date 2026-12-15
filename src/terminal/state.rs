@@ -6751,6 +6751,17 @@ mod tests {
                 .map(|session_ref| session_ref.value.as_str()),
             Some(replacement.value.as_str())
         );
+
+        let cleared = terminal
+            .set_native_freebuff_session(None)
+            .expect("a /new window clears same-owner reporter session identity");
+        assert!(cleared.session_ref_changed);
+        assert!(terminal.persisted_agent_session.is_none());
+        assert!(terminal
+            .hook_authority
+            .as_ref()
+            .is_some_and(|authority| authority.session_ref.is_none()));
+        assert!(terminal.set_native_freebuff_session(None).is_none());
     }
 
     #[test]
