@@ -39,7 +39,20 @@ impl EnvEntry {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "android")]
+fn get_shell() -> String {
+    // Android's password database points at the system shell. Prefer Termux's
+    // shell so new panes retain access to the installed userland. The caller
+    // already checks an explicit SHELL environment variable before this fallback.
+    let shell = "/data/data/com.termux/files/usr/bin/bash";
+    if nix::unistd::access(shell, nix::unistd::AccessFlags::X_OK).is_ok() {
+        shell.into()
+    } else {
+        "/system/bin/sh".into()
+    }
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
 fn get_shell() -> String {
     use nix::unistd::{access, AccessFlags};
     use std::ffi::CStr;

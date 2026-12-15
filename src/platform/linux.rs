@@ -27,7 +27,9 @@ mod clipboard_tests;
 #[cfg(test)]
 mod config_file_tests;
 
+#[cfg(target_os = "linux")]
 mod shutdown;
+#[cfg(target_os = "linux")]
 pub(crate) use shutdown::monitor_host_shutdown;
 mod power;
 pub(crate) use power::monitor_host_power;
@@ -299,8 +301,16 @@ fn process_detection_mode() -> ProcessDetectionMode {
     })
 }
 
+fn command_shell() -> &'static str {
+    if cfg!(target_os = "android") {
+        "/data/data/com.termux/files/usr/bin/sh"
+    } else {
+        "/bin/sh"
+    }
+}
+
 fn raw_command_argv(command: &str, flag: &str) -> Vec<std::ffi::OsString> {
-    vec!["/bin/sh".into(), flag.into(), command.into()]
+    vec![command_shell().into(), flag.into(), command.into()]
 }
 
 pub(crate) fn detached_custom_command_process_platform(command: &str) -> std::process::Command {
@@ -321,7 +331,7 @@ pub(crate) fn scrollback_editor_argv(path: &std::path::Path) -> std::io::Result<
     let command = format!(
         r#"scrollback_file={quoted_path}; eval "${{EDITOR:-vi}} \"\$scrollback_file\""; status=$?; rm -f "$scrollback_file"; exit $status"#
     );
-    Ok(vec!["/bin/sh".to_string(), "-c".to_string(), command])
+    Ok(vec![command_shell().to_string(), "-c".to_string(), command])
 }
 
 pub(crate) fn interactive_shell_command(argv: &[String], shell_name: &str) -> Option<String> {
@@ -2243,7 +2253,7 @@ mod tests {
         let path = std::path::Path::new("/tmp/herdr scrollback.txt");
         let argv = scrollback_editor_argv(path).unwrap();
 
-        assert_eq!(argv[0], "/bin/sh");
+        assert_eq!(argv[0], command_shell());
         assert_eq!(argv[1], "-c");
         assert!(argv[2].contains("EDITOR:-vi"));
         assert!(argv[2].contains("/tmp/herdr scrollback.txt"));
