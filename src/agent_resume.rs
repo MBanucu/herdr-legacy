@@ -136,12 +136,20 @@ pub fn persisted_session_from_launch_args(
     agent: crate::detect::Agent,
     args: &[String],
 ) -> Option<PersistedAgentSession> {
+    if agent == crate::detect::Agent::Freebuff {
+        let session_id = crate::freebuff_session::freebuff_continue_launch_target(args)?;
+        return Some(PersistedAgentSession {
+            source: "herdr:freebuff".into(),
+            agent: "freebuff".into(),
+            session_ref: AgentSessionRef::id(session_id)?,
+        });
+    }
+
     let [command, session_id] = args else {
         return None;
     };
     let (source, agent_label, resume_command) = match agent {
         crate::detect::Agent::Codex => ("herdr:codex", "codex", "resume"),
-        crate::detect::Agent::Freebuff => ("herdr:freebuff", "freebuff", "--continue"),
         _ => return None,
     };
     if command != resume_command || session_id.starts_with('-') {
@@ -480,6 +488,16 @@ mod tests {
         assert_eq!(session.agent, "freebuff");
         assert_eq!(session.session_ref, AgentSessionRef::id(chat_id).unwrap());
 
+        let equals_session = persisted_session_from_launch_args(
+            crate::detect::Agent::Freebuff,
+            &[format!("--continue={chat_id}")],
+        )
+        .expect("freebuff --continue=<id> should record its session");
+        assert_eq!(
+            equals_session.session_ref,
+            AgentSessionRef::id(chat_id).unwrap()
+        );
+
         for args in [
             vec!["--continue".to_string()],
             vec!["--continue".to_string(), "--last".to_string()],
@@ -491,6 +509,7 @@ mod tests {
             vec!["resume".to_string(), chat_id.to_string()],
             vec!["--continue".to_string(), "bad\nid".to_string()],
             vec!["--continue".to_string(), String::new()],
+            vec!["--continue=../escape".to_string()],
         ] {
             assert!(
                 persisted_session_from_launch_args(crate::detect::Agent::Freebuff, &args).is_none(),
