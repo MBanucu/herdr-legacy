@@ -33,8 +33,14 @@
 //! Resolution returns `None` for non-Freebuff jobs and ignores missing,
 //! unreadable, malformed, stale, other-pane, symlinked, or path-escaping data.
 //! Because `/new` creates a chat directory lazily on the next log write, a
-//! pane that just ran `/new` has no on-disk signal for the new chat yet; it
-//! resolves to the previous chat until the first new-chat log record exists.
+//! pane that just ran `/new` has no on-disk signal for the new chat yet; the
+//! resolver alone still resolves the previous chat until the first new-chat
+//! log record exists. Pane capture therefore watches Freebuff's terminal title
+//! lifecycle signal (`Freebuff: /new` and its aliases) and clears/marks the
+//! native session pending until a different chat id (or fresh log activity)
+//! resolves. [`freebuff_title_starts_new_chat`] and
+//! [`freebuff_title_holds_pending_new_chat`] expose that signal to the capture
+//! and snapshot layers without scraping the TUI screen.
 //!
 //! Performance contract: resolution is scoped to the pane cwd's project folder
 //! and the foreground job PIDs. It never scans other user projects or
@@ -212,6 +218,42 @@ pub(crate) fn resolve_active_chat_with_observations(
         chat_id: candidate.chat_id,
         chat_dir: candidate.chat_dir,
     })
+}
+
+const FREEBUFF_TITLE_PREFIX: &str = "Freebuff:";
+
+/// Whether an OSC terminal title emitted by Freebuff is the submission of a
+/// `/new` command (including its aliases and `/new <prompt>`).
+///
+/// Freebuff writes `Freebuff: <submitted draft>` to the terminal title on every
+/// prompt submit before rotating the in-memory chat id. That title is the only
+/// native lifecycle signal during the lazy `/new` window before the next chat
+/// log is written; it is emitted by Freebuff itself rather than scraped from
+/// the rendered TUI.
+pub(crate) fn freebuff_title_starts_new_chat(title: &str) -> bool {
+    freebuff_new_chat_title_parts(title).is_some()
+}
+
+/// Whether Freebuff's terminal title still names a bare `/new` submission
+/// with no prompt arguments. Persistence uses this conservative check when a
+/// stop races ahead of the pane capture task: a bare `/new` leaves the old
+/// chat persisted unless its session is withheld, while `/new <prompt>` has a
+/// new chat log written for the submitted prompt and must keep normal resume.
+pub(crate) fn freebuff_title_holds_pending_new_chat(title: &str) -> bool {
+    freebuff_new_chat_title_parts(title).is_some_and(|has_args| !has_args)
+}
+
+fn freebuff_new_chat_title_parts(title: &str) -> Option<bool> {
+    let draft = title.trim().strip_prefix(FREEBUFF_TITLE_PREFIX)?.trim();
+    let rest = draft.strip_prefix('/')?;
+    let mut words = rest.split_whitespace();
+    let command = words.next()?;
+    let is_new_chat = command.eq_ignore_ascii_case("new")
+        || command.eq_ignore_ascii_case("n")
+        || command.eq_ignore_ascii_case("clear")
+        || command.eq_ignore_ascii_case("c")
+        || command.eq_ignore_ascii_case("reset");
+    is_new_chat.then_some(words.next().is_some())
 }
 
 fn resolve_config_dir(
@@ -1308,6 +1350,116 @@ mod tests {
         assert_eq!(
             resolved,
             expected_chat(&cwd, &explicit_config, override_chat)
+        );
+        assert_eq!(
+            resolve_active_chat_for_pane(&cwd, Some(Path::new("relative/config")), &job),
+            None,
+            "relative config overrides are rejected instead of reading the cwd"
+        );
+    }
+
+    #[test]
+    fn recognizes_freebuff_new_chat_terminal_titles() {
+        for title in [
+            "Freebuff: /new",
+            "Freebuff: /N",
+            "  Freebuff: /new  ",
+            "Freebuff: /NEW",
+            "Freebuff: /n",
+            "Freebuff: /clear",
+            "Freebuff: /c",
+            "Freebuff: /reset",
+            "Freebuff: /new fix the failing test",
+            "Freebuff: /clear a prompt",
+        ] {
+            assert!(
+                freebuff_title_starts_new_chat(title),
+                "expected new-chat title: {title:?}"
+            );
+        }
+        for title in [
+            "Freebuff: hello",
+            "Freebuff: /history",
+            "Freebuff: /news",
+            "Freebuff: fix /new later",
+            "Freebuff: /newish",
+            "Freebuff:",
+            "Other: /new",
+            "/new",
+            "",
+        ] {
+            assert!(
+                !freebuff_title_starts_new_chat(title),
+                "unexpected new-chat title: {title:?}"
+            );
+        }
+
+        assert!(freebuff_title_holds_pending_new_chat("Freebuff: /new"));
+        assert!(freebuff_title_holds_pending_new_chat("Freebuff: /clear"));
+        assert!(freebuff_title_holds_pending_new_chat(" Freebuff: /reset "));
+        assert!(
+            !freebuff_title_holds_pending_new_chat("Freebuff: /new fix the test"),
+            "/new with a prompt writes a real new chat log"
+        );
+        assert!(!freebuff_title_holds_pending_new_chat("Freebuff: /help"));
+        assert!(!freebuff_title_holds_pending_new_chat("Freebuff: hello"));
+    }
+
+    #[test]
+    fn empty_open_file_observations_fall_back_to_project_pid_scan() {
+        let temp = TestDir::new("platform-fallback");
+        let config = temp.path().join("config");
+        let cwd = cwd_for(temp.path(), "alpha");
+
+        let old_chat = "2026-12-15T04:00:00.000Z";
+        let new_chat = "2026-12-15T04:00:05.000Z";
+        write_log(
+            &config,
+            &cwd,
+            old_chat,
+            &[
+                log_line(4242, "2026-12-15T04:00:01.000Z", "Old prompt"),
+                log_line(4242, "2026-12-15T04:00:02.000Z", "Main prompt finished"),
+            ],
+        );
+        write_log(
+            &config,
+            &cwd,
+            new_chat,
+            &[
+                log_line(4242, "2026-12-15T04:00:06.000Z", "Fresh prompt"),
+                log_line(4242, "2026-12-15T04:00:07.000Z", "Main prompt finished"),
+            ],
+        );
+
+        let job = node_wrapped_freebuff_job(4241, 4242);
+        // macOS and Windows return no open-file paths; the scan fallback must
+        // still map the native Freebuff PID to the newest active chat.
+        let empty_observations = vec![observation(4241, Vec::new()), observation(4242, Vec::new())];
+        assert_eq!(
+            resolve_active_chat_with_observations(&cwd, &config, &job, &empty_observations),
+            Some(expected_chat(&cwd, &config, new_chat))
+        );
+        assert_eq!(
+            resolve_active_chat_with_observations(&cwd, &config, &job, &[]),
+            Some(expected_chat(&cwd, &config, new_chat))
+        );
+
+        let other_chat = "2026-12-15T04:01:00.000Z";
+        write_log(
+            &config,
+            &cwd,
+            other_chat,
+            &[log_line(
+                9999,
+                "2026-12-15T04:01:01.000Z",
+                "Other pane prompt",
+            )],
+        );
+        assert_eq!(
+            resolve_active_chat_with_observations(&cwd, &config, &job, &[]),
+            Some(expected_chat(&cwd, &config, new_chat)),
+            "fallback scan must stay scoped to the foreground job PIDs"
         );
     }
 

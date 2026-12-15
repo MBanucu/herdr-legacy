@@ -1321,6 +1321,38 @@ mod tests {
     }
 
     #[test]
+    fn freebuff_cleared_new_chat_window_restores_shell_history_without_continue() {
+        let history = super::super::snapshot::PaneHistorySnapshot {
+            ansi: "RESTORED_HISTORY\r\n".into(),
+            lines: 1,
+        };
+        let mut resumed = HashSet::new();
+        let mut agent_restore = AgentRestoreState {
+            enabled: true,
+            resumed_sessions: &mut resumed,
+        };
+
+        let startup = pane_restore_startup(
+            None,
+            None,
+            std::path::Path::new("/a"),
+            Some(&history),
+            &mut agent_restore,
+        );
+
+        assert!(
+            startup.restore_plan.is_none(),
+            "a cleared Freebuff session must not launch --continue with a stale chat"
+        );
+        assert!(!startup.duplicate_agent_session);
+        assert_eq!(
+            startup.initial_history_ansi,
+            Some("RESTORED_HISTORY\r\n"),
+            "without an agent resume the shell restores its normal history"
+        );
+    }
+
+    #[test]
     fn pane_restore_startup_suppresses_history_for_native_agent_resume() {
         let session = super::super::snapshot::PaneAgentSessionSnapshot {
             source: "herdr:pi".into(),
