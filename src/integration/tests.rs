@@ -146,6 +146,7 @@ fn clear_integration_path_env() {
     std::env::remove_var(ANTIGRAVITY_CLI_CONFIG_DIR_ENV_VAR);
     std::env::remove_var(GROK_CONFIG_DIR_ENV_VAR);
     std::env::remove_var(GROK_HOME_ENV_VAR);
+    std::env::remove_var(FREEBUFF_CONFIG_DIR_ENV_VAR);
 }
 
 fn kimi_hook_command(hook_path: &Path, action: &str) -> String {
@@ -259,6 +260,7 @@ fn windows_supports_portable_integrations() {
     assert!(integration_target_supported(IntegrationTarget::Devin));
     assert!(integration_target_supported(IntegrationTarget::Mastracode));
     assert!(integration_target_supported(IntegrationTarget::Grok));
+    assert!(integration_target_supported(IntegrationTarget::Freebuff));
 
     assert!(integration_target_supported(IntegrationTarget::Pi));
     assert!(integration_target_supported(IntegrationTarget::Omp));
@@ -294,6 +296,7 @@ fn windows_availability_includes_native_integrations() {
     fs::write(bin.join("devin.cmd"), "@echo off\r\n").unwrap();
     fs::write(bin.join("mastracode.cmd"), "@echo off\r\n").unwrap();
     fs::write(bin.join("grok.cmd"), "@echo off\r\n").unwrap();
+    fs::write(bin.join("freebuff.cmd"), "@echo off\r\n").unwrap();
 
     assert!(integration_target_available(IntegrationTarget::Pi));
     assert!(integration_target_available(IntegrationTarget::Omp));
@@ -304,6 +307,7 @@ fn windows_availability_includes_native_integrations() {
     assert!(integration_target_available(IntegrationTarget::Devin));
     assert!(integration_target_available(IntegrationTarget::Mastracode));
     assert!(integration_target_available(IntegrationTarget::Grok));
+    assert!(integration_target_available(IntegrationTarget::Freebuff));
 
     if let Some(path) = original_path {
         std::env::set_var("PATH", path);
@@ -3771,6 +3775,11 @@ fn bundled_integration_asset_versions_match_expected_versions() {
             MASTRACODE_INTEGRATION_VERSION,
         ),
         ("grok", GROK_HOOK_ASSET, GROK_INTEGRATION_VERSION),
+        (
+            "freebuff",
+            FREEBUFF_AGENT_STATE_ASSET,
+            FREEBUFF_INTEGRATION_VERSION,
+        ),
     ] {
         assert_eq!(
             parse_integration_version(asset),
@@ -3789,6 +3798,7 @@ fn process_owned_integration_assets_do_not_report_release() {
         ("kimi", KIMI_HOOK_ASSET),
         ("kilo", KILO_PLUGIN_ASSET),
         ("hermes", HERMES_PLUGIN_INIT_ASSET),
+        ("freebuff", FREEBUFF_AGENT_STATE_ASSET),
     ] {
         assert!(
             !asset.contains("pane.release_agent"),
@@ -4374,6 +4384,7 @@ fn install_letta_does_not_publish_hook_when_settings_are_invalid() {
 
 #[test]
 fn letta_staged_install_can_restore_the_prior_file() {
+    let _lock = integration_env_lock();
     let base = unique_base();
     fs::create_dir_all(&base).unwrap();
     let target = base.join("settings.json");
@@ -5325,5 +5336,281 @@ fn grok_dir_honors_grok_home_after_config_dir_seam() {
 
     std::env::remove_var(GROK_HOME_ENV_VAR);
     clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn freebuff_config_dir_defaults_to_manicode_and_rejects_relative_override() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let home = base.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let original_home = std::env::var_os("HOME");
+    let original_path = std::env::var_os("PATH");
+    std::env::set_var("HOME", &home);
+    std::env::set_var("PATH", "");
+
+    assert_eq!(
+        freebuff_config_dir().unwrap(),
+        home.join(".config").join("manicode")
+    );
+    assert!(!freebuff_install_layout_available());
+    assert!(!integration_target_available(
+        crate::api::schema::IntegrationTarget::Freebuff
+    ));
+
+    std::env::set_var(FREEBUFF_CONFIG_DIR_ENV_VAR, "relative-config");
+    let err = freebuff_config_dir().unwrap_err().to_string();
+    assert!(err.contains("FREEBUFF_CONFIG_DIR must be an absolute path"));
+    assert!(!freebuff_install_layout_available());
+    assert!(!integration_target_available(
+        crate::api::schema::IntegrationTarget::Freebuff
+    ));
+
+    let custom = base.join("custom-freebuff");
+    std::env::set_var(FREEBUFF_CONFIG_DIR_ENV_VAR, &custom);
+    assert_eq!(freebuff_config_dir().unwrap(), custom);
+    assert!(!freebuff_install_layout_available());
+
+    fs::create_dir_all(&custom).unwrap();
+    assert!(!freebuff_install_layout_available());
+
+    let projects = custom.join("projects");
+    fs::create_dir_all(&projects).unwrap();
+    assert!(freebuff_install_layout_available());
+    assert!(integration_target_available(
+        crate::api::schema::IntegrationTarget::Freebuff
+    ));
+    fs::remove_dir(&projects).unwrap();
+
+    let executable = custom.join("freebuff");
+    fs::write(&executable, "").unwrap();
+    make_executable(&executable).unwrap();
+    assert!(freebuff_install_layout_available());
+
+    if let Some(path) = original_path {
+        std::env::set_var("PATH", path);
+    } else {
+        std::env::remove_var("PATH");
+    }
+    if let Some(home) = original_home {
+        std::env::set_var("HOME", home);
+    } else {
+        std::env::remove_var("HOME");
+    }
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn freebuff_available_from_path_without_config_layout() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let home = base.join("home");
+    let bin = base.join("bin");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let executable = bin.join("freebuff");
+    fs::write(&executable, "").unwrap();
+    make_executable(&executable).unwrap();
+
+    let original_home = std::env::var_os("HOME");
+    let original_path = std::env::var_os("PATH");
+    std::env::set_var("HOME", &home);
+    std::env::set_var("PATH", &bin);
+
+    assert!(!freebuff_install_layout_available());
+    assert!(integration_target_available(
+        crate::api::schema::IntegrationTarget::Freebuff
+    ));
+
+    if let Some(path) = original_path {
+        std::env::set_var("PATH", path);
+    } else {
+        std::env::remove_var("PATH");
+    }
+    if let Some(home) = original_home {
+        std::env::set_var("HOME", home);
+    } else {
+        std::env::remove_var("HOME");
+    }
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn install_freebuff_writes_managed_reporter_and_uninstall_cleans_only_herdr_dir() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let home = base.join("home");
+    let unrelated_agent = home.join(".agents").join("user-agent.ts");
+    let other_dir = home.join(".agents").join("other");
+    fs::create_dir_all(&other_dir).unwrap();
+    fs::write(&unrelated_agent, "// user agent\n").unwrap();
+    fs::write(other_dir.join("keep.txt"), "keep\n").unwrap();
+    let original_home = std::env::var_os("HOME");
+    std::env::set_var("HOME", &home);
+
+    let installed = install_freebuff().unwrap();
+    let expected = home
+        .join(".agents")
+        .join("herdr-freebuff")
+        .join("herdr-agent-state.ts");
+    assert_eq!(installed.agent_state_path, expected);
+    let content = fs::read_to_string(&expected).unwrap();
+    assert_eq!(content, FREEBUFF_AGENT_STATE_ASSET);
+    assert!(content.contains("// HERDR_INTEGRATION_ID=freebuff"));
+    assert!(content.contains("// HERDR_INTEGRATION_VERSION=1"));
+    assert!(content.contains("\"pane.report_agent_session\""));
+    assert!(!content.contains("\"pane.report_agent\""));
+    assert_eq!(
+        fs::read_to_string(&unrelated_agent).unwrap(),
+        "// user agent\n"
+    );
+    assert_eq!(
+        fs::read_to_string(other_dir.join("keep.txt")).unwrap(),
+        "keep\n"
+    );
+
+    let reinstalled = install_freebuff().unwrap();
+    assert_eq!(reinstalled.agent_state_path, expected);
+    assert_eq!(
+        fs::read_to_string(&expected).unwrap(),
+        FREEBUFF_AGENT_STATE_ASSET
+    );
+
+    let result = uninstall_freebuff().unwrap();
+    assert!(result.removed_file);
+    assert!(result.removed_dir);
+    assert!(!expected.exists());
+    assert!(!home.join(".agents").join("herdr-freebuff").exists());
+    assert!(unrelated_agent.is_file());
+    assert!(other_dir.join("keep.txt").is_file());
+
+    let again = uninstall_freebuff().unwrap();
+    assert!(!again.removed_file);
+    assert!(!again.removed_dir);
+
+    if let Some(home) = original_home {
+        std::env::set_var("HOME", home);
+    } else {
+        std::env::remove_var("HOME");
+    }
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn uninstall_freebuff_keeps_herdr_dir_with_unmanaged_files() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let home = base.join("home");
+    let herdr_dir = home.join(".agents").join("herdr-freebuff");
+    fs::create_dir_all(&herdr_dir).unwrap();
+    let custom_file = herdr_dir.join("custom.ts");
+    fs::write(&custom_file, "// user module\n").unwrap();
+    let original_home = std::env::var_os("HOME");
+    std::env::set_var("HOME", &home);
+
+    let installed = install_freebuff().unwrap();
+    assert!(installed.agent_state_path.is_file());
+    assert_eq!(
+        fs::read_to_string(&custom_file).unwrap(),
+        "// user module\n"
+    );
+
+    let result = uninstall_freebuff().unwrap();
+    assert!(result.removed_file);
+    assert!(!result.removed_dir);
+    assert!(!installed.agent_state_path.exists());
+    assert!(herdr_dir.is_dir());
+    assert_eq!(
+        fs::read_to_string(&custom_file).unwrap(),
+        "// user module\n"
+    );
+
+    fs::remove_file(&custom_file).unwrap();
+    let cleaned = uninstall_freebuff().unwrap();
+    assert!(!cleaned.removed_file);
+    assert!(cleaned.removed_dir);
+    assert!(!herdr_dir.exists());
+
+    if let Some(home) = original_home {
+        std::env::set_var("HOME", home);
+    } else {
+        std::env::remove_var("HOME");
+    }
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn freebuff_recommendation_and_status_track_managed_file() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let home = base.join("home");
+    let config_dir = home.join(".config").join("manicode");
+    fs::create_dir_all(config_dir.join("projects")).unwrap();
+    let original_home = std::env::var_os("HOME");
+    std::env::set_var("HOME", &home);
+
+    let freebuff_recommendation = || {
+        integration_recommendations()
+            .into_iter()
+            .find(|recommendation| {
+                recommendation.target == crate::api::schema::IntegrationTarget::Freebuff
+            })
+            .expect("freebuff recommendation should be present")
+    };
+    let freebuff_status = || {
+        installed_integration_statuses()
+            .into_iter()
+            .find(|status| status.target == crate::api::schema::IntegrationTarget::Freebuff)
+            .expect("freebuff integration status should be present")
+    };
+
+    let not_installed = freebuff_recommendation();
+    assert!(not_installed.available);
+    assert_eq!(not_installed.label, "freebuff");
+    assert_eq!(not_installed.command, "freebuff");
+    assert_eq!(not_installed.state, IntegrationStatusKind::NotInstalled);
+    assert!(not_installed.needs_install());
+
+    let installed = install_freebuff().unwrap();
+    let current = freebuff_recommendation();
+    assert_eq!(current.state, IntegrationStatusKind::Current);
+    assert_eq!(current.path, installed.agent_state_path);
+    assert!(!current.needs_install());
+    assert_eq!(freebuff_status().installed_version, Some(1));
+    assert_eq!(freebuff_status().expected_version, 1);
+
+    fs::write(&installed.agent_state_path, "// legacy reporter\n").unwrap();
+    let legacy = freebuff_status();
+    assert_eq!(legacy.state, IntegrationStatusKind::Outdated);
+    assert_eq!(legacy.installed_version, None);
+    assert_eq!(
+        freebuff_recommendation().state,
+        IntegrationStatusKind::Outdated
+    );
+
+    fs::write(
+        &installed.agent_state_path,
+        "// HERDR_INTEGRATION_ID=freebuff\n// HERDR_INTEGRATION_VERSION=0\n",
+    )
+    .unwrap();
+    let previous = freebuff_status();
+    assert_eq!(previous.state, IntegrationStatusKind::Outdated);
+    assert_eq!(previous.installed_version, Some(0));
+    assert!(freebuff_recommendation().needs_install());
+
+    uninstall_freebuff().unwrap();
+    let after_uninstall = freebuff_recommendation();
+    assert_eq!(after_uninstall.state, IntegrationStatusKind::NotInstalled);
+    assert!(after_uninstall.available);
+    assert!(after_uninstall.needs_install());
+
+    if let Some(home) = original_home {
+        std::env::set_var("HOME", home);
+    } else {
+        std::env::remove_var("HOME");
+    }
     let _ = fs::remove_dir_all(base);
 }

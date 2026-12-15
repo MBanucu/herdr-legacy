@@ -1,6 +1,6 @@
 ---
 title: インテグレーション
-description: Pi、OMP、Claude Code、Codex、GitHub Copilot CLI、Devin CLI、Droid、Kimi Code CLI、OpenCode、Kilo Code CLI、Hermes Agent、Qoder CLI、Qwen Code、Letta Code、Cursor Agent CLI、MastraCode、Antigravity CLI、Grok CLI 向けの Herdr インテグレーションをインストールします。
+description: Pi、OMP、Claude Code、Codex、GitHub Copilot CLI、Devin CLI、Droid、Kimi Code CLI、OpenCode、Kilo Code CLI、Hermes Agent、Qoder CLI、Qwen Code、Letta Code、Cursor Agent CLI、MastraCode、Antigravity CLI、Grok CLI、Freebuff 向けの Herdr インテグレーションをインストールします。
 ---
 
 Herdr は対応するエージェントを自動的に検出します。エージェントのインテグレーションをインストールすると、サーバーの再起動後に Herdr が同じセッションを resume できます。一部のインテグレーションはエージェントの状態も直接報告します。Herdr が対応するエージェントと、自ら Herdr に対応するエージェントについては[エージェント](/ja/docs/agents/)を参照してください。
@@ -30,6 +30,7 @@ herdr integration install letta
 herdr integration install cursor
 herdr integration install antigravity-cli
 herdr integration install grok
+herdr integration install freebuff
 ```
 
 ## インテグレーションをアンインストールする
@@ -53,6 +54,7 @@ herdr integration uninstall letta
 herdr integration uninstall cursor
 herdr integration uninstall antigravity-cli
 herdr integration uninstall grok
+herdr integration uninstall freebuff
 ```
 
 Herdr は Linux/macOS の統合設定と全プラットフォームの新規ファイルをアトミックに保存し、Windows の既存ファイルは権限を維持するため、バックアップ後に同じファイルを更新します。Windows でバックアップが通知された場合は、再試行前にエージェントを終了して設定を確認し、未完了の `.herdr-backup.pending` は復旧元に使わず設定が正しいことを確認してから削除するか、必要なら完成済みの `.herdr-backup` の内容を既存ファイルに書き戻し（ファイルがない場合は先に意図した権限を設定）、設定が正しいことを確認してからバックアップを削除してください。
@@ -63,7 +65,7 @@ Herdr は Linux/macOS の統合設定と全プラットフォームの新規フ�
 
 Pi、OMP、Kimi Code CLI、OpenCode、Kilo Code CLI、MastraCode のインテグレーションは、エージェントの状態も報告します。報告している間、Herdr は画面を読む代わりにその報告を使います。その他のインテグレーションでは、状態は画面検出に任せます。
 
-エージェントネイティブのセッション復元には最新の Herdr インテグレーションが必要です: Pi インテグレーションはバージョン `2`、OMP は `3`、Claude Code は `6`、Codex は `5`、GitHub Copilot CLI は `2`、Devin CLI は `2`、Droid は `2`、Kimi Code CLI は `3`、Qoder CLI は `2`、Qwen Code は `1`、Letta Code は `1`、Cursor Agent CLI は `1`、Grok CLI は `2`、OpenCode は `5`、Kilo Code CLI は `1`、Hermes Agent は `5`、MastraCode は `1`、Antigravity CLI は `1` です。インストール済みバージョンは `herdr integration status` で確認してください。
+エージェントネイティブのセッション復元には最新の Herdr インテグレーションが必要です: Pi インテグレーションはバージョン `2`、OMP は `3`、Claude Code は `6`、Codex は `5`、GitHub Copilot CLI は `2`、Devin CLI は `2`、Droid は `2`、Kimi Code CLI は `3`、Qoder CLI は `2`、Qwen Code は `1`、Letta Code は `1`、Cursor Agent CLI は `1`、Grok CLI は `2`、OpenCode は `5`、Kilo Code CLI は `1`、Hermes Agent は `5`、MastraCode は `1`、Antigravity CLI は `1`、Freebuff は `1` です。インストール済みバージョンは `herdr integration status` で確認してください。
 
 ## 独自エージェントを統合する
 
@@ -330,6 +332,24 @@ herdr integration install grok
 Herdr はデフォルトで `~/.grok` を使い、`GROK_HOME` が設定されていればそちらを使います。Grok の設定ディレクトリはあらかじめ存在している必要があります。Grok はそのディレクトリ内のすべての `hooks/*.json` ファイルを統合するため、インストールは Herdr の `SessionStart` エントリだけを含む `hooks/herdr.json` と `hooks/herdr-agent-state.sh`（Windows では `hooks/herdr-agent-state.ps1`）を書き込み、ほかのフックファイルには触れません。アンインストールは Herdr 所有のこの 2 ファイルだけを削除します。
 
 Grok がセッション開始イベントを発行した後、Herdr は報告されたセッション id を使って `grok --resume <id>` でペインを resume できます。
+
+## Freebuff
+
+Freebuff インテグレーションをインストールします:
+
+```bash
+herdr integration install freebuff
+```
+
+Herdr はバンドルされたセッションレポーターモジュールを次の場所に書き込みます:
+
+```text
+~/.agents/herdr-freebuff/herdr-agent-state.ts
+```
+
+Freebuff は起動時に `~/.agents` からローカルエージェントモジュールを読み込むため、レポーターはフックや Freebuff 設定の変更なしに Freebuff プロセス内で動作します。`~/.agents` の他のファイルには触れず、Freebuff の認証情報を読み取ったり変更したりしません。モジュールは Freebuff 自身のチャットログからアクティブなチャット ID を監視し、そのセッション識別をローカルの Herdr ソケットへ報告するので、Herdr は `freebuff --continue <id>` でペインを復元できます。Freebuff の `idle`、`working`、`blocked` 状態は引き続き Herdr のネイティブなスクリーンマニフェスト検出から得られます。レポーターが報告するのはセッション識別だけです。
+
+レポーターは Herdr の外では何もしません。ソケットが利用できない場合は黙って失敗します。インストールまたは更新のあとは、モジュールを読み込むために Freebuff を再起動してください。利用可否は `PATH` 上の `freebuff` コマンド、または Freebuff の設定レイアウト（`FREEBUFF_CONFIG_DIR` が絶対パスの場合はそれ、それ以外は `~/.config/manicode`）で判定します。アンインストールは Herdr 管理のレポーターファイルと、空の `~/.agents/herdr-freebuff` ディレクトリだけを削除します。
 
 ## カスタムステータスラベル
 
