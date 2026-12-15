@@ -2,14 +2,14 @@
 set -eu
 
 BIN="herdr"
-MANIFEST_URL="https://herdr.dev/latest.json"
+MANIFEST_URL="${HERDR_MANIFEST_URL:-https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/latest.json}"
 INSTALL_DIR="${HERDR_INSTALL_DIR:-$HOME/.local/bin}"
 
 main() {
     echo ""
     echo "      ,ww"
     echo "     wWWWWWWW_)  herdr installer"
-    echo "     \`WWWWWW'    herdr.dev"
+    echo "     \`WWWWWW'    github.com/MBanucu/herdr"
     echo "      II  II"
     echo ""
 
@@ -22,7 +22,7 @@ main() {
     esac
 
     if [ "$OS" = "Linux" ] && [ "$(uname -o 2>/dev/null || true)" = "Android" ]; then
-        err "Android/Termux is not currently supported by Herdr release binaries. SSH to a supported host instead: https://herdr.dev/docs/how-to-work/#work-from-your-phone"
+        os="termux"
     fi
 
     ARCH="$(uname -m)"
@@ -31,6 +31,10 @@ main() {
         aarch64|arm64)  arch="aarch64" ;;
         *)              err "unsupported architecture: $ARCH" ;;
     esac
+
+    if [ "$os" = "termux" ] && [ "$arch" != "aarch64" ]; then
+        err "unsupported Termux architecture: $ARCH (only aarch64 is available)"
+    fi
 
     log "detected ${os}/${arch}"
 
@@ -65,6 +69,17 @@ main() {
         }
     ')"
     VERSION="$(printf '%s\n' "$MANIFEST" | awk -F '"' '/^[[:space:]]*"version"[[:space:]]*:/ { print $4; exit }')"
+
+    # The fork's stable manifest may not yet carry the Termux entry; fall back
+    # to the Termux assets attached to the latest published release.
+    if [ "$TARGET" = "termux-aarch64" ] && \
+        { [ -z "$URL" ] || [ "${#SHA256}" -ne 64 ]; }; then
+        URL="https://github.com/MBanucu/herdr/releases/latest/download/herdr"
+        SHA256="$(curl -fsSL --retry 3 --connect-timeout 10 --max-time 20 \
+            "https://github.com/MBanucu/herdr/releases/latest/download/herdr.sha256" \
+            | awk 'NR == 1 { print $1 }')" || err "can't download the latest Termux checksum"
+        VERSION=""
+    fi
 
     if [ -z "$URL" ]; then
         err "release manifest does not include a binary for ${TARGET}"
@@ -143,7 +158,7 @@ err()  { printf '  \033[31m✗\033[0m %s\n' "$1" >&2; exit 1; }
 
 need() {
     if ! command -v "$1" >/dev/null 2>&1; then
-        err "requires '$1' — install it first, or download a binary manually from https://herdr.dev/docs/install/"
+        err "requires '$1' — install it first, or download a binary manually from https://github.com/MBanucu/herdr/releases"
     fi
 }
 
