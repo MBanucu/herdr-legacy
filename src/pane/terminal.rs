@@ -7365,7 +7365,7 @@ mod tests {
     }
 
     #[test]
-    fn program_status_reports_only_root_states_and_clear() {
+    fn program_status_reports_states_and_clear_for_root_and_simple_ids() {
         use crate::detect::{Agent, AgentState};
 
         let (tx, _rx) = mpsc::channel(4);
@@ -7378,8 +7378,8 @@ mod tests {
               \x1b]7501;state=clear:id=child\x07\
               \x1b]7501;state=bogus\x07\
               \x1b]7501;state=blocked:kind=permission:id=:app=pi\x07\
-              \x1b]7501;state=done:app=pi\x07\
-              \x1b]7501;state=clear\x1b\\",
+              \x1b]7501;state=done:id=freebuff:app=freebuff\x07\
+              \x1b]7501;state=clear:id=freebuff:app=freebuff\x1b\\",
             &tx,
         );
         assert_eq!(
@@ -7389,13 +7389,14 @@ mod tests {
                     state: AgentState::Working,
                     agent: Some(Agent::Claude)
                 }),
+                None,
                 Some(ProgramStatus {
                     state: AgentState::Blocked,
                     agent: Some(Agent::Pi)
                 }),
                 Some(ProgramStatus {
                     state: AgentState::Idle,
-                    agent: Some(Agent::Pi)
+                    agent: Some(Agent::Freebuff)
                 }),
                 None,
             ]
