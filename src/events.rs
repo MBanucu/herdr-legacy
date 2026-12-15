@@ -129,7 +129,6 @@ pub enum AppEvent {
     /// Native process detection resolved the active Freebuff chat on a pane.
     /// `None` explicitly clears a previously captured native Freebuff session;
     /// resolver misses should be ignored rather than reported as clears.
-    #[allow(dead_code)] // The pane detector producer is wired by issue #26.
     NativeFreebuffSessionResolved {
         pane_id: PaneId,
         session_ref: Option<crate::agent_resume::AgentSessionRef>,

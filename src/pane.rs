@@ -27,6 +27,7 @@ use crate::render_signal::RenderSignal;
 mod agent_detection;
 mod background_agent;
 mod cursor;
+mod freebuff_capture;
 mod input;
 mod kitty_keyboard;
 mod osc;
@@ -42,6 +43,7 @@ use self::agent_detection::{
     ScreenDetectionPublishInput, AGENT_PENDING_IDLE_RECHECK, AGENT_STARTUP_GRACE_WINDOW,
 };
 use self::background_agent::{AgentJobStatus, AgentJobTracker};
+use self::freebuff_capture::{refresh_native_freebuff_session, NativeFreebuffCapture};
 #[cfg(test)]
 pub(crate) use self::terminal::test_encode_key_for_app;
 #[cfg(unix)]
@@ -1012,6 +1014,7 @@ fn spawn_basic_detection_task(
         let mut last_codex_prompt_ready = false;
         let mut last_self_reported_shell_check = None;
         let mut agent_job = AgentJobTracker::default();
+        let mut native_freebuff_capture = NativeFreebuffCapture::default();
 
         loop {
             let sleep_duration = if pending_idle.active() {
@@ -1057,6 +1060,7 @@ fn spawn_basic_detection_task(
                 agent_startup_grace_until = None;
                 pending_idle.clear();
                 agent_job = AgentJobTracker::default();
+                native_freebuff_capture.reset();
             }
 
             let now = std::time::Instant::now();
@@ -1069,6 +1073,7 @@ fn spawn_basic_detection_task(
             release_was_active = suppressed_agent.is_some();
             let pid = child_pid.load(Ordering::Acquire);
             let mut agent_changed = false;
+            let mut probed_agent_pid = None;
             let mut agent = agent_presence.current_agent();
             let authority = detection_authority.load(Ordering::Acquire);
             report_self_reported_agent_shell_return(
@@ -1114,6 +1119,7 @@ fn spawn_basic_detection_task(
                 let had_process_probe = has_process_probe;
                 has_process_probe = true;
                 let probe = probe_foreground_process(pid, foreground_pgid);
+                probed_agent_pid = probe.agent_pid;
                 let process_group_id = probe.process_group_id;
                 let tracked_process_group_id =
                     process_group_for_change_tracking(foreground_pgid, process_group_id);
@@ -1185,6 +1191,18 @@ fn spawn_basic_detection_task(
                     }
                 }
             }
+
+            refresh_native_freebuff_session(
+                pane_id,
+                pid,
+                probed_agent_pid,
+                agent,
+                agent_changed || process_group_changed,
+                now,
+                &mut native_freebuff_capture,
+                &state_events,
+            )
+            .await;
 
             let process_exited = pending_foreground_shell_clear
                 && agent.is_some()
@@ -2966,6 +2984,7 @@ impl PaneRuntime {
                 let mut last_codex_prompt_ready = false;
                 let mut last_self_reported_shell_check = None;
                 let mut agent_job = AgentJobTracker::default();
+                let mut native_freebuff_capture = NativeFreebuffCapture::default();
 
                 tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -3021,6 +3040,7 @@ impl PaneRuntime {
                         agent_startup_grace_until = None;
                         pending_idle.clear();
                         agent_job = AgentJobTracker::default();
+                        native_freebuff_capture.reset();
                     }
 
                     let now = Instant::now();
@@ -3033,6 +3053,7 @@ impl PaneRuntime {
                     release_was_active = suppressed_agent.is_some();
                     let pid = child_pid.load(Ordering::Acquire);
                     let mut agent = agent_presence.current_agent();
+                    let mut probed_agent_pid = None;
                     let authority = detection_authority_for_task.load(Ordering::Acquire);
                     report_self_reported_agent_shell_return(
                         &self_reported_agent_active_for_task,
@@ -3113,6 +3134,7 @@ impl PaneRuntime {
                         has_process_probe = true;
                         if pid > 0 {
                             let probe = probe_foreground_process(pid, foreground_pgid);
+                            probed_agent_pid = probe.agent_pid;
                             let process_name = probe.process_name;
                             let process_group_id = probe.process_group_id;
                             let tracked_process_group_id = process_group_for_change_tracking(
@@ -3217,6 +3239,18 @@ impl PaneRuntime {
                             }
                         }
                     }
+
+                    refresh_native_freebuff_session(
+                        pane_id,
+                        pid,
+                        probed_agent_pid,
+                        agent,
+                        agent_changed || process_group_changed,
+                        now,
+                        &mut native_freebuff_capture,
+                        &state_events,
+                    )
+                    .await;
 
                     let process_exited = pending_foreground_shell_clear
                         && agent.is_some()
