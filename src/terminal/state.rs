@@ -786,6 +786,9 @@ impl TerminalState {
             self.hook_authority = None;
             self.persisted_agent_session = durable_session;
         }
+        if !process_exited {
+            self.clear_replaced_freebuff_session(agent);
+        }
         // Observing a process exit is not the same as the agent being gone: the
         // observation can be wrong while the agent keeps running, and the name
         // is the only handle its owner has on the pane. Detection uncertainty
@@ -1490,6 +1493,25 @@ impl TerminalState {
         )
     }
 
+    fn clear_replaced_freebuff_session(&mut self, detected_agent: Option<Agent>) {
+        if detected_agent.is_none_or(|agent| agent == Agent::Freebuff) {
+            return;
+        }
+        let matches_freebuff = self
+            .persisted_agent_session
+            .as_ref()
+            .is_some_and(|session| {
+                session.source == "herdr:freebuff" && session.agent == "freebuff"
+            });
+        if !matches_freebuff {
+            return;
+        }
+        if self.managed_agent_launch_session == self.persisted_agent_session {
+            self.managed_agent_launch_session = None;
+        }
+        self.persisted_agent_session = None;
+    }
+
     fn conflicting_same_owner_session_ref(
         &self,
         source: &str,
@@ -1611,6 +1633,140 @@ impl TerminalState {
         seq: Option<u64>,
     ) -> Option<TerminalStateMutation> {
         self.set_agent_session_ref_for_session_start(source, agent_label, session_ref, seq, None)
+    }
+
+    /// Record or explicitly clear the active chat resolved for a native
+    /// Freebuff pane.
+    ///
+    /// The session identity is always `herdr:freebuff` / `freebuff` with an id
+    /// ref. A changed chat id from the same owner replaces the persisted id
+    /// without hook sequence or session-start constraints. Foreign hook
+    /// authorities, foreign session owners, and stale reports from an exited
+    /// or replaced Freebuff process are ignored. Passing `None` clears only a
+    /// native Freebuff-owned session. Returns `None` when nothing changed.
+    pub fn set_native_freebuff_session(
+        &mut self,
+        session_ref: Option<crate::agent_resume::AgentSessionRef>,
+    ) -> Option<TerminalStateMutation> {
+        const SOURCE: &str = "herdr:freebuff";
+        const AGENT: &str = "freebuff";
+
+        let session_ref = match session_ref {
+            Some(session_ref) => {
+                if session_ref.kind != crate::agent_resume::AgentSessionRefKind::Id {
+                    return None;
+                }
+                let session_ref = crate::agent_resume::AgentSessionRef::id(session_ref.value)?;
+                if self
+                    .detected_agent
+                    .is_some_and(|agent| agent != Agent::Freebuff)
+                {
+                    return None;
+                }
+                if self
+                    .recent_agent_process_exit
+                    .is_some_and(|exit| exit.agent == Agent::Freebuff)
+                {
+                    return None;
+                }
+                if self.hook_authority.as_ref().is_some_and(|authority| {
+                    authority.source != SOURCE || authority.agent_label != AGENT
+                }) {
+                    return None;
+                }
+                if self.current_session_owner_conflicts(SOURCE, AGENT) {
+                    return None;
+                }
+                Some(session_ref)
+            }
+            None => None,
+        };
+
+        let previous_persisted = self.persisted_agent_session.clone();
+        let persisted_matches_owner = previous_persisted
+            .as_ref()
+            .is_some_and(|session| session.source == SOURCE && session.agent == AGENT);
+        let hook_matches_owner = self
+            .hook_authority
+            .as_ref()
+            .is_some_and(|authority| authority.source == SOURCE && authority.agent_label == AGENT);
+        match &session_ref {
+            Some(session_ref) => {
+                let persisted_matches = previous_persisted.as_ref().is_some_and(|session| {
+                    session.source == SOURCE
+                        && session.agent == AGENT
+                        && session.session_ref == *session_ref
+                });
+                let hook_matches = self.hook_authority.as_ref().is_none_or(|authority| {
+                    authority.source == SOURCE
+                        && authority.agent_label == AGENT
+                        && authority.session_ref.as_ref() == Some(session_ref)
+                });
+                if persisted_matches && hook_matches {
+                    return None;
+                }
+            }
+            None => {
+                let hook_has_session = self.hook_authority.as_ref().is_some_and(|authority| {
+                    authority.source == SOURCE
+                        && authority.agent_label == AGENT
+                        && authority.session_ref.is_some()
+                });
+                if !persisted_matches_owner && !hook_has_session {
+                    return None;
+                }
+            }
+        }
+
+        let now = Instant::now();
+        let previous_agent_label = self.effective_agent_label().map(str::to_string);
+        let previous_known_agent = self.effective_known_agent();
+        let previous_state = self.state;
+        let previous_presentation = self.effective_presentation_for_state_at(previous_state, now);
+        let previous_session = self.current_session_identity_for_persistence();
+
+        if let Some(session_ref) = session_ref {
+            self.reconcile_agent_name_owner(AGENT, Some(&session_ref));
+            let persisted_session = crate::agent_resume::PersistedAgentSession {
+                source: SOURCE.to_string(),
+                agent: AGENT.to_string(),
+                session_ref: session_ref.clone(),
+            };
+            if self.managed_agent_launch_session.as_ref() == Some(&persisted_session) {
+                self.managed_agent_launch_session = None;
+            }
+            self.persisted_agent_session = Some(persisted_session);
+            if let Some(authority) = self
+                .hook_authority
+                .as_mut()
+                .filter(|authority| authority.source == SOURCE && authority.agent_label == AGENT)
+            {
+                authority.session_ref = Some(session_ref);
+            }
+        } else {
+            if persisted_matches_owner {
+                if self.managed_agent_launch_session == previous_persisted {
+                    self.managed_agent_launch_session = None;
+                }
+                self.persisted_agent_session = None;
+            }
+            if let Some(authority) = self.hook_authority.as_mut().filter(|_| hook_matches_owner) {
+                authority.session_ref = None;
+            }
+        }
+
+        let current_session = self.current_session_identity_for_persistence();
+        Some(TerminalStateMutation {
+            effective_state_change: self.recompute_effective_state(
+                previous_agent_label,
+                previous_known_agent,
+                previous_state,
+                previous_presentation,
+                now,
+            ),
+            session_ref_changed: previous_session != current_session,
+            agent_released: false,
+        })
     }
 
     pub fn set_agent_session_ref_for_session_start(
@@ -6503,6 +6659,239 @@ mod tests {
                 .as_ref()
                 .map(|session| session.session_ref.value.as_str()),
             Some("claude-session")
+        );
+    }
+
+    #[test]
+    fn native_freebuff_session_capture_replaces_same_owner_chat_and_clears_explicitly() {
+        let mut terminal = test_terminal();
+        terminal.set_detected_state(Some(Agent::Freebuff), AgentState::Idle);
+        let first = crate::agent_resume::AgentSessionRef::id("2026-12-15T03-35-05.448Z").unwrap();
+
+        let mutation = terminal
+            .set_native_freebuff_session(Some(first.clone()))
+            .expect("first native Freebuff capture");
+
+        assert!(mutation.session_ref_changed);
+        assert!(terminal.hook_authority.is_none());
+        assert_eq!(terminal.state, AgentState::Idle);
+        let persisted = terminal
+            .persisted_agent_session
+            .as_ref()
+            .expect("persisted Freebuff session");
+        assert_eq!(persisted.source, "herdr:freebuff");
+        assert_eq!(persisted.agent, "freebuff");
+        assert_eq!(
+            persisted.session_ref.kind,
+            crate::agent_resume::AgentSessionRefKind::Id
+        );
+        assert_eq!(persisted.session_ref.value, first.value);
+
+        assert!(
+            terminal.set_native_freebuff_session(Some(first)).is_none(),
+            "same chat id should be a no-op"
+        );
+
+        let second = crate::agent_resume::AgentSessionRef::id("2026-12-15T04-00-00.000Z").unwrap();
+        let mutation = terminal
+            .set_native_freebuff_session(Some(second.clone()))
+            .expect("chat switch should replace the persisted id");
+
+        assert!(mutation.session_ref_changed);
+        assert!(terminal.hook_authority.is_none());
+        assert_eq!(
+            terminal
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some(second.value.as_str())
+        );
+
+        let cleared = terminal
+            .set_native_freebuff_session(None)
+            .expect("explicit clear");
+        assert!(cleared.session_ref_changed);
+        assert!(terminal.persisted_agent_session.is_none());
+        assert!(terminal.set_native_freebuff_session(None).is_none());
+    }
+
+    #[test]
+    fn native_freebuff_session_replaces_same_owner_hook_authority_without_sequence() {
+        let mut terminal = test_terminal();
+        terminal.set_detected_state(Some(Agent::Freebuff), AgentState::Idle);
+        terminal
+            .set_hook_authority_with_session_ref(
+                "herdr:freebuff".into(),
+                "freebuff".into(),
+                AgentState::Working,
+                None,
+                Some(crate::agent_resume::AgentSessionRef::id("old-chat").unwrap()),
+                Some(5),
+            )
+            .expect("same-owner Freebuff hook should be accepted");
+
+        let replacement = crate::agent_resume::AgentSessionRef::id("new-chat").unwrap();
+        let mutation = terminal
+            .set_native_freebuff_session(Some(replacement.clone()))
+            .expect("native chat change should bypass hook constraints");
+
+        assert!(mutation.session_ref_changed);
+        assert_eq!(
+            terminal
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some("new-chat")
+        );
+        assert_eq!(
+            terminal
+                .hook_authority
+                .as_ref()
+                .and_then(|authority| authority.session_ref.as_ref())
+                .map(|session_ref| session_ref.value.as_str()),
+            Some(replacement.value.as_str())
+        );
+    }
+
+    #[test]
+    fn native_freebuff_session_rejects_invalid_refs_and_preserves_other_owners() {
+        let mut terminal = test_terminal();
+        terminal.set_detected_state(Some(Agent::Freebuff), AgentState::Idle);
+
+        assert!(terminal
+            .set_native_freebuff_session(Some(
+                crate::agent_resume::AgentSessionRef::path(test_session_path("chat")).unwrap()
+            ))
+            .is_none());
+        assert!(terminal
+            .set_native_freebuff_session(Some(crate::agent_resume::AgentSessionRef {
+                kind: crate::agent_resume::AgentSessionRefKind::Id,
+                value: String::new(),
+            }))
+            .is_none());
+        assert!(terminal
+            .set_native_freebuff_session(Some(crate::agent_resume::AgentSessionRef {
+                kind: crate::agent_resume::AgentSessionRefKind::Id,
+                value: "bad\nchat".into(),
+            }))
+            .is_none());
+        assert!(terminal.persisted_agent_session.is_none());
+
+        terminal.set_persisted_agent_session(crate::agent_resume::PersistedAgentSession {
+            source: "herdr:claude".into(),
+            agent: "claude".into(),
+            session_ref: crate::agent_resume::AgentSessionRef::id("claude-session").unwrap(),
+        });
+        assert!(terminal
+            .set_native_freebuff_session(Some(
+                crate::agent_resume::AgentSessionRef::id("freebuff-chat").unwrap()
+            ))
+            .is_none());
+        assert!(terminal.set_native_freebuff_session(None).is_none());
+        assert_eq!(
+            terminal.persisted_agent_session.as_ref().map(|session| (
+                session.source.as_str(),
+                session.agent.as_str(),
+                session.session_ref.value.as_str()
+            )),
+            Some(("herdr:claude", "claude", "claude-session"))
+        );
+
+        let mut terminal = test_terminal();
+        terminal.set_detected_state(Some(Agent::Freebuff), AgentState::Idle);
+        terminal
+            .set_hook_authority_with_session_ref(
+                "custom:freebuff-owner".into(),
+                "custom-agent".into(),
+                AgentState::Working,
+                None,
+                Some(crate::agent_resume::AgentSessionRef::id("custom-session").unwrap()),
+                Some(1),
+            )
+            .expect("custom hook should be accepted");
+        assert!(terminal
+            .set_native_freebuff_session(Some(
+                crate::agent_resume::AgentSessionRef::id("freebuff-chat").unwrap()
+            ))
+            .is_none());
+        assert!(terminal.set_native_freebuff_session(None).is_none());
+        assert_eq!(
+            terminal
+                .hook_authority
+                .as_ref()
+                .and_then(|authority| authority.session_ref.as_ref())
+                .map(|session_ref| session_ref.value.as_str()),
+            Some("custom-session")
+        );
+        assert!(terminal.persisted_agent_session.is_none());
+    }
+
+    #[test]
+    fn native_freebuff_process_exit_and_replacement_clear_stale_session() {
+        let mut terminal = test_terminal();
+        terminal.set_detected_state(Some(Agent::Freebuff), AgentState::Working);
+        terminal
+            .set_native_freebuff_session(Some(
+                crate::agent_resume::AgentSessionRef::id("old-chat").unwrap(),
+            ))
+            .expect("initial capture");
+
+        let exited = terminal.set_detected_state_with_screen_signals_at(
+            Some(Agent::Freebuff),
+            AgentState::Idle,
+            false,
+            false,
+            false,
+            true,
+            Instant::now(),
+        );
+        assert!(exited.session_ref_changed);
+        assert!(terminal.persisted_agent_session.is_none());
+        assert!(terminal
+            .set_native_freebuff_session(Some(
+                crate::agent_resume::AgentSessionRef::id("stale-chat").unwrap()
+            ))
+            .is_none());
+        assert!(terminal.persisted_agent_session.is_none());
+
+        let now = Instant::now();
+        terminal.set_detected_agent_process_at(Agent::Freebuff, now + Duration::from_millis(1));
+        let new_chat = crate::agent_resume::AgentSessionRef::id("new-chat").unwrap();
+        assert!(terminal
+            .set_native_freebuff_session(Some(new_chat))
+            .is_some_and(|mutation| mutation.session_ref_changed));
+
+        let replaced =
+            terminal.set_detected_agent_process_at(Agent::Pi, now + Duration::from_millis(2));
+        assert!(replaced.session_ref_changed);
+        assert!(terminal.persisted_agent_session.is_none());
+        assert!(terminal
+            .set_native_freebuff_session(Some(
+                crate::agent_resume::AgentSessionRef::id("late-chat").unwrap()
+            ))
+            .is_none());
+        assert!(terminal.persisted_agent_session.is_none());
+    }
+
+    #[test]
+    fn native_freebuff_session_survives_detection_disappearance_without_process_exit() {
+        let mut terminal = test_terminal();
+        terminal.set_detected_state(Some(Agent::Freebuff), AgentState::Idle);
+        terminal
+            .set_native_freebuff_session(Some(
+                crate::agent_resume::AgentSessionRef::id("chat").unwrap(),
+            ))
+            .expect("initial capture");
+
+        let mutation = terminal.set_detected_state_with_mutation(None, AgentState::Unknown);
+
+        assert!(!mutation.session_ref_changed);
+        assert_eq!(
+            terminal
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some("chat")
         );
     }
 
