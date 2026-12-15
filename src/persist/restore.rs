@@ -1346,7 +1346,7 @@ mod tests {
         );
         assert!(!startup.duplicate_agent_session);
         assert_eq!(
-            startup.initial_history_ansi.as_deref(),
+            startup.initial_history_ansi,
             Some("RESTORED_HISTORY\r\n"),
             "without an agent resume the shell restores its normal history"
         );
