@@ -1024,6 +1024,68 @@ fn freebuff_stale_ask_user_transcript_idle_screen() -> String {
     )
 }
 
+fn freebuff_logo() -> &'static str {
+    "                            ███████████                        ██                 ▄████  ▄██\n                            ███▀▀▀▀▀▀▀▀                        ██                 ██    ██▀\n                            ███ █████  ██████ ▄█████   ▄████▄  ██████▄  ██   ██ ████████████\n                            ███ ███▀▀  ██▀   ███▄▄▄██ ██▄▄▄███ ██   ▀██ ██   ██   ██    ██\n                            ███ ███    ███   ███▀▀▀▀▀ ██▀▀▀▀▀  ██▄  ▄██ ██▄  ██   ██    ██\n                            ███ ██▀    ██▀    ▀█████   ▀████▀  ██████▀   ▀████▀   ██    ██"
+}
+
+fn freebuff_trust_prompt_screen() -> String {
+    r#"freebuff found agent files in this repository it has not run before:
+
+  /tmp/opencode/fb32-capture/trust-prompt/proj/alpha/.agents
+    agents: agents/fixture.ts
+
+These run with your permissions and can read your environment. Only load them if you trust this repository.
+
+Load and run these? [y/N]"#
+        .to_string()
+}
+
+fn freebuff_login_prompt_screen(has_invalid_credentials: bool) -> String {
+    let banner = if has_invalid_credentials {
+        " ⚠ We found an API key but it appears to be invalid. Please log in again to continue.\n\n"
+    } else {
+        ""
+    };
+    format!(
+        "{banner}{}\n\n                                                Press ENTER to login...",
+        freebuff_logo()
+    )
+}
+
+fn freebuff_login_waiting_screen() -> String {
+    format!(
+        "{}\n\nOpen this URL in your browser to login:\n\nhttps://freebuff.example/login?line=one\nhttps://freebuff.example/login?line=two\nhttps://freebuff.example/login?line=three\n⚠ The link wraps across lines — clicking it will cut it off. Press c to copy\nthe full link instead.\n\n[ Copy link (c) ]\n\nWaiting for login...",
+        freebuff_logo()
+    )
+}
+
+fn freebuff_login_error_screen() -> String {
+    format!(
+        "{}\n\n                    Error: Unable to connect. Is the computer able to access the url? (POST https://\n                    freebuff.com/api/auth/cli/code)\n                                          Please restart the CLI and try again",
+        freebuff_logo()
+    )
+}
+
+fn freebuff_takeover_screen() -> String {
+    let rule = "─".repeat(117);
+    format!(
+        "┌{rule}┐\n│ Your concurrent-session limit across CLI and Desktop is reached. Take over to stop another session and use its      │\n│ slot here.                                                                                                          │\n│ Enter: take over  Esc: back to draft                                                                                │\n└{rule}┘\n{}",
+        freebuff_footer("New chat")
+    )
+}
+
+fn freebuff_connection_retry_screen() -> String {
+    format!(
+        " Can't reach Freebuff's servers. Retrying… Try another network.\n{}\n{}",
+        freebuff_prompt_box("▍Enter a coding task or / for commands"),
+        freebuff_footer("New chat")
+    )
+}
+
+fn freebuff_with_stale_transcript(stale: &str) -> String {
+    format!("{stale}\n{}", freebuff_idle_screen())
+}
+
 #[test]
 fn freebuff_verified_screens_classify_live_state() {
     with_manifest_dirs("freebuff-native", || {
@@ -1085,6 +1147,57 @@ fn freebuff_verified_screens_classify_live_state() {
             assert_eq!(result.state, AgentState::Blocked, "{screen}");
             assert!(result.visible_blocker, "{screen}");
             assert!(!result.visible_idle, "{screen}");
+            assert!(!result.visible_working, "{screen}");
+        }
+    });
+}
+
+#[test]
+fn freebuff_verified_blocked_dialogs_classify_live_state() {
+    with_manifest_dirs("freebuff-blocked", || {
+        for screen in [
+            freebuff_trust_prompt_screen(),
+            freebuff_login_prompt_screen(false),
+            freebuff_login_prompt_screen(true),
+            freebuff_login_waiting_screen(),
+            freebuff_login_error_screen(),
+            freebuff_takeover_screen(),
+        ] {
+            let result = explain(Agent::Freebuff, &screen);
+            assert_eq!(result.state, AgentState::Blocked, "{screen}");
+            assert!(result.visible_blocker, "{screen}");
+            assert!(!result.visible_idle, "{screen}");
+            assert!(!result.visible_working, "{screen}");
+        }
+    });
+}
+
+#[test]
+fn freebuff_connection_retry_classifies_working() {
+    with_manifest_dirs("freebuff-retry", || {
+        let result = explain(Agent::Freebuff, &freebuff_connection_retry_screen());
+        assert_eq!(result.state, AgentState::Working);
+        assert!(result.visible_working);
+        assert!(!result.visible_idle);
+        assert!(!result.visible_blocker);
+    });
+}
+
+#[test]
+fn freebuff_stale_dialog_and_retry_transcripts_stay_idle() {
+    with_manifest_dirs("freebuff-stale-dialogs", || {
+        for stale in [
+            "  freebuff found agent files in this repository it has not run before:\n  Only load them if you trust this repository.\n  Load and run these? [y/N]",
+            "  Press ENTER to login...\n  Open this URL in your browser to login:\n  Waiting for login...",
+            "  Error: Unable to connect. Is the computer able to access the url? (POST https://\n  freebuff.com/api/auth/cli/code)\n  Please restart the CLI and try again",
+            "  Your concurrent-session limit across CLI and Desktop is reached. Take over to stop another session and use its slot here.\n  Enter: take over  Esc: back to draft",
+            "  Can't reach Freebuff's servers. Retrying… Try another network.\n  old response",
+        ] {
+            let screen = freebuff_with_stale_transcript(stale);
+            let result = explain(Agent::Freebuff, &screen);
+            assert_eq!(result.state, AgentState::Idle, "{screen}");
+            assert!(result.visible_idle, "{screen}");
+            assert!(!result.visible_blocker, "{screen}");
             assert!(!result.visible_working, "{screen}");
         }
     });
