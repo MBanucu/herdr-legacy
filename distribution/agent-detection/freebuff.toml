@@ -1,68 +1,67 @@
 id = "freebuff"
-version = "2026.12.15.1"
+version = "2026.12.15.2"
 min_engine_version = 1
-updated_at = "2026-12-15T00:00:00Z"
+updated_at = "2026-12-15T01:12:00Z"
 
-# Freebuff (freebuff.com) is a terminal-native coding agent. First-pass
-# screen detection: generic permission/choice prompts block, the interactive
-# prompt line idles, and OSC-title or PTY activity carries working state.
-# Rules are intentionally conservative — refine against real UI strings.
+# Freebuff (freebuff.com) terminal UI detection based on issue #9 captures.
+# Verified states:
+# - idle: rounded prompt box with live "✕ End session" chrome.
+# - working: startup session box, or the lowercase "thinking..." / "working..."
+#   status line with optional timer and "■ Esc" immediately above the prompt box.
+# - blocked: ask-user dialog ("Some questions for you"), expanded or collapsed.
+# Unverified permission, plan-approval, trust, and title-spinner UIs are
+# intentionally not classified yet. The title is prompt-derived and has no
+# spinner, and stale transcript text is not live state evidence.
 
 [[rules]]
 id = "ask_user_blocked"
 state = "blocked"
 priority = 950
+region = "bottom_non_empty_lines(20)"
+visible_blocker = true
+contains = [
+  "Some questions for you",
+  "Submit",
+  "↑↓ navigate",
+]
+not = [
+  { contains = ["✕ End session"] },
+  { regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n[ \t]*╭─+╮[ \t]*\r?$'] },
+  { contains = ["Starting your model session"] },
+]
+
+[[rules]]
+id = "freebuff_startup"
+state = "working"
+priority = 730
 region = "bottom_non_empty_lines(12)"
-visible_blocker = true
-contains = ["Some questions for you"]
-
-[[rules]]
-id = "permission_prompt"
-state = "blocked"
-priority = 900
-region = "after_last_prompt_marker"
-visible_blocker = true
-any = [
-  { contains = ["allow command?"] },
-  { contains = ["allow tool?"] },
-  { contains = ["(y/n)"] },
-  { contains = ["(yes/no)"] },
-  { contains = ["yes (y)"] },
-  { contains = ["[y/n]"] },
+visible_working = true
+contains = [
+  "Starting your model session… Your message is saved.",
+  "Esc: back to draft",
 ]
 
 [[rules]]
-id = "plan_approval"
-state = "blocked"
-priority = 880
-region = "after_last_prompt_marker"
-visible_blocker = true
-any = [
-  { contains = ["approve plan"] },
-  { contains = ["edit plan"] },
-]
-
-[[rules]]
-id = "osc_title_working"
+id = "freebuff_working_status"
 state = "working"
-priority = 700
-region = "osc_title"
+priority = 720
+region = "bottom_non_empty_lines(12)"
 visible_working = true
-regex = ['(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)']
-
-[[rules]]
-id = "screen_working_fallback"
-state = "working"
-priority = 600
-region = "before_current_prompt_marker"
-visible_working = true
-any = [{ contains = ["esc to interrupt"] }, { contains = [" to interrupt)"] }]
-regex = ['[0-9]+s\s*\z']
+# The live status line must be immediately followed by the rounded prompt-box
+# top border. This distinguishes it from old transcript text or stale timers.
+regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n[ \t]*╭─+╮[ \t]*\r?$']
 
 [[rules]]
 id = "prompt_idle"
 state = "idle"
 priority = 100
-region = "after_last_prompt_marker"
+region = "bottom_non_empty_lines(12)"
 visible_idle = true
-regex = ['\S']
+all = [
+  { contains = ["✕ End session"] },
+  { line_regex = ['^[ \t]*╭─+╮[ \t]*\r?$'] },
+]
+not = [
+  { regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n[ \t]*╭─+╮[ \t]*\r?$'] },
+  { contains = ["Starting your model session"] },
+]
