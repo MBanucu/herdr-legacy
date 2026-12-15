@@ -1467,19 +1467,19 @@ mod tests {
             "stopping in a bare /new window must not persist the stale chat"
         );
 
-        state
-            .terminals
-            .get_mut(&terminal_id)
-            .unwrap()
-            .set_hook_authority_with_session_ref(
-                "herdr:freebuff".into(),
-                "freebuff".into(),
-                crate::detect::AgentState::Idle,
-                None,
-                Some(crate::agent_resume::AgentSessionRef::id(chat_id).unwrap()),
-                Some(1),
-            )
-            .expect("same-owner reporter session");
+        // Freebuff state reports are identity-only, so a same-owner hook
+        // authority can only come from restored or legacy state. Construct
+        // that existing authority directly to verify the pending-title guard.
+        let terminal = state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.persisted_agent_session = None;
+        terminal.hook_authority = Some(crate::terminal::state::HookAuthority {
+            source: "herdr:freebuff".into(),
+            agent_label: "freebuff".into(),
+            state: crate::detect::AgentState::Idle,
+            message: None,
+            reported_at: std::time::Instant::now(),
+            session_ref: Some(crate::agent_resume::AgentSessionRef::id(chat_id).unwrap()),
+        });
         let snapshot = capture_from_state_with_runtimes(&state, &terminal_runtimes);
         assert!(
             snapshot.workspaces[0].tabs[0].panes[&root.raw()]
