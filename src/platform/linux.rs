@@ -787,7 +787,6 @@ pub fn process_cwd(pid: u32) -> Option<PathBuf> {
 
 /// Best-effort list of absolute file paths referenced by a process's open
 /// descriptors. Unreadable descriptors and non-path targets are skipped.
-#[allow(dead_code)] // Used by the native Freebuff resolver; runtime wiring is tracked by issue #23.
 pub fn process_open_file_paths(pid: u32) -> Vec<PathBuf> {
     if pid == 0 {
         return Vec::new();
