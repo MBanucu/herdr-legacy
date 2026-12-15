@@ -24,7 +24,7 @@
 //! instead of silently resuming the wrong chat.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::sync::mpsc;
@@ -33,7 +33,7 @@ use tracing::warn;
 use crate::detect::{self, Agent};
 use crate::events::AppEvent;
 use crate::freebuff_session::{
-    freebuff_title_starts_new_chat, resolve_active_chat_for_pane, ActiveFreebuffChat,
+    freebuff_title_starts_new_chat, ActiveFreebuffChat, FreebuffSessionDiscovery,
 };
 use crate::layout::PaneId;
 use crate::platform::ForegroundJob;
@@ -206,51 +206,6 @@ impl NativeFreebuffCapture {
     }
 }
 
-/// Return true only for a foreground job that detection identifies as Freebuff.
-fn is_freebuff_job(job: &ForegroundJob) -> bool {
-    detect::identify_agent_in_job(job).is_some_and(|(agent, _)| agent == Agent::Freebuff)
-}
-
-/// Candidate PIDs for the Freebuff process cwd, in preference order: the agent
-/// process named by the probe, native `freebuff` processes, every foreground
-/// member, and finally the group leader. Reading the cwd of the actual process
-/// keeps `cd`-before-launch and symlinked directories correct; a saved pane cwd
-/// may be stale.
-fn freebuff_cwd_pids(job: &ForegroundJob, agent_pid: Option<u32>) -> Vec<u32> {
-    let mut pids = Vec::with_capacity(job.processes.len() + 2);
-    if let Some(pid) = agent_pid {
-        pids.push(pid);
-    }
-    pids.extend(
-        job.processes
-            .iter()
-            .filter(|process| crate::detect::identify_agent(&process.name) == Some(Agent::Freebuff))
-            .map(|process| process.pid),
-    );
-    pids.extend(job.processes.iter().map(|process| process.pid));
-    pids.push(job.process_group_id);
-
-    let mut seen = std::collections::BTreeSet::new();
-    pids.into_iter()
-        .filter(|pid| *pid != 0)
-        .filter(|pid| seen.insert(*pid))
-        .collect()
-}
-
-fn freebuff_cwd_with(
-    job: &ForegroundJob,
-    agent_pid: Option<u32>,
-    mut read_cwd: impl FnMut(u32) -> Option<PathBuf>,
-) -> Option<PathBuf> {
-    freebuff_cwd_pids(job, agent_pid)
-        .into_iter()
-        .find_map(|pid| read_cwd(pid).filter(|cwd| cwd.is_absolute()))
-}
-
-fn freebuff_cwd(job: &ForegroundJob, agent_pid: Option<u32>) -> Option<PathBuf> {
-    freebuff_cwd_with(job, agent_pid, crate::platform::process_cwd)
-}
-
 async fn send_native_freebuff_session_event(
     pane_id: PaneId,
     session_ref: Option<crate::agent_resume::AgentSessionRef>,
@@ -271,29 +226,31 @@ async fn send_native_freebuff_session_event(
     }
 }
 
-/// Resolve a Freebuff job's active chat, update the cache, and emit an app event
-/// when the chat changed or a `/new` window cleared the stale chat. Production
-/// callers pass `None` as the config-dir override so the resolver honors
+/// Resolve a Freebuff job's active chat through the shared discovery core,
+/// update the cache, and emit an app event when the chat changed or a `/new`
+/// window cleared the stale chat. Production callers use
+/// [`FreebuffSessionDiscovery::platform`] so the resolver honors
 /// `FREEBUFF_CONFIG_DIR` or the default.
 pub(super) async fn publish_freebuff_chat_for_job(
     pane_id: PaneId,
     job: &ForegroundJob,
-    cwd: &Path,
-    config_dir_override: Option<&Path>,
+    agent_pid: Option<u32>,
+    discovery: &FreebuffSessionDiscovery<'_>,
     terminal_title: Option<&str>,
     capture: &mut NativeFreebuffCapture,
     state_events: &mpsc::Sender<AppEvent>,
 ) {
-    if !is_freebuff_job(job) {
-        // Non-Freebuff jobs are a normal observation, not an authoritative
-        // clear. Keep any previously captured chat and let terminal lifecycle
-        // clear it on process exit or replacement.
+    let Some(discovered) = discovery.discover_pane(job, agent_pid) else {
+        // Non-Freebuff jobs and jobs without an absolute process cwd are
+        // normal observations, not an authoritative clear. Keep any previously
+        // captured chat and let terminal lifecycle clear it on exit or
+        // replacement.
         return;
-    }
+    };
 
     let key = FreebuffForegroundKey::from_job(job);
     let new_chat_submission = capture.observe_job(key, terminal_title);
-    let chat = resolve_active_chat_for_pane(cwd, config_dir_override, job);
+    let chat = discovered.chat;
     if new_chat_submission {
         let already_switched = match (capture.last_chat.as_ref(), chat.as_ref()) {
             (Some(previous), Some(resolved)) => previous.chat_id != resolved.chat_id,
@@ -343,20 +300,12 @@ pub(super) async fn refresh_native_freebuff_session(
     let Some(job) = detect::foreground_job(shell_pid) else {
         return;
     };
-    if !is_freebuff_job(&job) {
-        // The detected agent may be held in the background while another job
-        // owns the terminal, or a transient probe may be mid-transition.
-        return;
-    }
-    let Some(cwd) = freebuff_cwd(&job, agent_pid) else {
-        return;
-    };
-
+    let discovery = FreebuffSessionDiscovery::platform();
     publish_freebuff_chat_for_job(
         pane_id,
         &job,
-        &cwd,
-        None,
+        agent_pid,
+        &discovery,
         terminal_title,
         capture,
         state_events,
@@ -368,6 +317,7 @@ pub(super) async fn refresh_native_freebuff_session(
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::platform::ForegroundProcess;
@@ -453,6 +403,46 @@ mod tests {
             chat_id: chat_id.to_string(),
             chat_dir: PathBuf::from("/tmp/unused"),
         }
+    }
+
+    struct FixtureProbe {
+        cwd: PathBuf,
+    }
+
+    impl crate::freebuff_session::FreebuffProcessProbe for FixtureProbe {
+        fn process_cwd(&self, _pid: u32) -> Option<PathBuf> {
+            Some(self.cwd.clone())
+        }
+
+        fn open_file_paths(&self, _pid: u32) -> Vec<PathBuf> {
+            Vec::new()
+        }
+    }
+
+    async fn publish_test_freebuff_chat(
+        pane_id: PaneId,
+        job: &ForegroundJob,
+        cwd: &Path,
+        config_dir_override: Option<&Path>,
+        terminal_title: Option<&str>,
+        capture: &mut NativeFreebuffCapture,
+        state_events: &mpsc::Sender<AppEvent>,
+    ) {
+        let probe = FixtureProbe {
+            cwd: cwd.to_path_buf(),
+        };
+        let discovery = FreebuffSessionDiscovery::with_probe(&probe)
+            .with_config_dir_override(config_dir_override);
+        publish_freebuff_chat_for_job(
+            pane_id,
+            job,
+            None,
+            &discovery,
+            terminal_title,
+            capture,
+            state_events,
+        )
+        .await;
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -614,38 +604,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn cwd_selection_prefers_the_native_freebuff_process() {
-        let job = freebuff_job(100, 101);
-        let cwd = freebuff_cwd_with(&job, None, |pid| match pid {
-            100 => Some(PathBuf::from("/launcher")),
-            101 => Some(PathBuf::from("/native")),
-            _ => None,
-        });
-        assert_eq!(cwd.as_deref(), Some(Path::new("/native")));
-    }
-
-    #[test]
-    fn cwd_selection_prefers_the_probed_agent_pid_and_skips_relative_paths() {
-        let job = freebuff_job(100, 101);
-        let cwd = freebuff_cwd_with(&job, Some(100), |pid| match pid {
-            100 => Some(PathBuf::from("relative")),
-            101 => Some(PathBuf::from("/native")),
-            _ => None,
-        });
-        assert_eq!(
-            cwd.as_deref(),
-            Some(Path::new("/native")),
-            "relative agent cwd must fall through to the next foreground process"
-        );
-    }
-
-    #[test]
-    fn non_freebuff_jobs_are_not_capture_targets() {
-        assert!(is_freebuff_job(&freebuff_job(100, 101)));
-        assert!(!is_freebuff_job(&shell_job(100)));
-    }
-
     #[tokio::test]
     async fn capture_emits_on_new_chats_and_ignores_missing_data() {
         let temp = TestDir::new("events");
@@ -669,14 +627,14 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(8);
         let mut capture = NativeFreebuffCapture::default();
 
-        publish_freebuff_chat_for_job(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
+        publish_test_freebuff_chat(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
             .await;
         assert_eq!(
             received_capture_event(&mut rx),
             Some(CapturedSessionEvent::Set(first_chat.to_string()))
         );
 
-        publish_freebuff_chat_for_job(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
+        publish_test_freebuff_chat(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
             .await;
         assert!(received_capture_event(&mut rx).is_none(), "duplicate chat");
 
@@ -688,7 +646,7 @@ mod tests {
             native_pid,
             "2026-12-15T04:12:12.000Z",
         );
-        publish_freebuff_chat_for_job(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
+        publish_test_freebuff_chat(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
             .await;
         assert_eq!(
             received_capture_event(&mut rx),
@@ -696,14 +654,14 @@ mod tests {
         );
 
         fs::remove_dir_all(config.join("projects")).expect("remove chat data");
-        publish_freebuff_chat_for_job(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
+        publish_test_freebuff_chat(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
             .await;
         assert!(
             received_capture_event(&mut rx).is_none(),
             "missing resolver data must be ignored"
         );
 
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &shell_job(launcher_pid),
             &cwd,
@@ -742,7 +700,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(8);
         let mut capture = NativeFreebuffCapture::default();
 
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -756,7 +714,7 @@ mod tests {
             received_capture_event(&mut rx),
             Some(CapturedSessionEvent::Set(old_chat.to_string()))
         );
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -768,7 +726,7 @@ mod tests {
         .await;
         assert!(received_capture_event(&mut rx).is_none(), "same chat");
 
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -783,7 +741,7 @@ mod tests {
             Some(CapturedSessionEvent::Cleared),
             "the /new title must clear the stale captured chat"
         );
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -798,7 +756,7 @@ mod tests {
             "unchanged stale chat must stay suppressed and clear only once"
         );
 
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -821,7 +779,7 @@ mod tests {
             native_pid,
             "2026-12-15T04:12:12.000Z",
         );
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -835,7 +793,7 @@ mod tests {
             received_capture_event(&mut rx),
             Some(CapturedSessionEvent::Set(new_chat.to_string()))
         );
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -881,7 +839,7 @@ mod tests {
         let pane_id = PaneId::from_raw(44);
         let (tx, mut rx) = mpsc::channel(8);
         let mut capture = NativeFreebuffCapture::default();
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -908,7 +866,7 @@ mod tests {
             "2026-12-15T04:11:46.000Z",
         );
         let mut capture = NativeFreebuffCapture::default();
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -930,7 +888,7 @@ mod tests {
             native_pid,
             "2026-12-15T04:12:46.000Z",
         );
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -969,7 +927,7 @@ mod tests {
         let pane_id = PaneId::from_raw(45);
         let (tx, mut rx) = mpsc::channel(8);
         let mut capture = NativeFreebuffCapture::default();
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -983,7 +941,7 @@ mod tests {
             received_capture_event(&mut rx),
             Some(CapturedSessionEvent::Set(old_chat.to_string()))
         );
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -1007,7 +965,7 @@ mod tests {
             native_pid,
             "2026-12-15T04:13:00.000Z",
         );
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -1045,13 +1003,13 @@ mod tests {
         let pane_id = PaneId::from_raw(46);
         let (tx, mut rx) = mpsc::channel(8);
         let mut capture = NativeFreebuffCapture::default();
-        publish_freebuff_chat_for_job(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
+        publish_test_freebuff_chat(pane_id, &job, &cwd, Some(&config), None, &mut capture, &tx)
             .await;
         assert_eq!(
             received_capture_event(&mut rx),
             Some(CapturedSessionEvent::Set(old_chat.to_string()))
         );
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -1067,7 +1025,7 @@ mod tests {
         );
 
         fs::remove_dir_all(config.join("projects")).expect("remove logs");
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -1087,7 +1045,7 @@ mod tests {
             "{not json\n{\"pid\":\"not-a-number\"}\n",
         )
         .expect("malformed log");
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,
@@ -1110,7 +1068,7 @@ mod tests {
             native_pid,
             "2026-12-15T04:12:12.000Z",
         );
-        publish_freebuff_chat_for_job(
+        publish_test_freebuff_chat(
             pane_id,
             &job,
             &cwd,

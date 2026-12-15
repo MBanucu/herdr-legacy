@@ -46,11 +46,11 @@
 //! and the foreground job PIDs. It never scans other user projects or
 //! auth/live-session files. On Linux the open-fd path reads chat logs only for
 //! descriptors pointing into the project's chats directory, and the project
-//! scan runs only when no descriptor yields a candidate. Callers should resolve
-//! on meaningful events (Freebuff launch/exit, prompt submission, agent state
-//! change, chat switch, and before persisting session state) and may cache the
-//! result per pane keyed by the foreground PID set; this is not intended for
-//! every render or pane tick.
+//! scan runs only when no descriptor yields a candidate. Callers own freshness
+//! and caching: resolve on meaningful events (Freebuff launch/exit, prompt
+//! submission, agent state change, chat switch, and before persisting session
+//! state) and cache the result per pane keyed by the foreground PID set; this
+//! is not intended for every render or pane tick.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,6 +67,23 @@ use crate::platform::ForegroundJob;
 
 pub(crate) const FREEBUFF_CONFIG_DIR_ENV_VAR: &str = "FREEBUFF_CONFIG_DIR";
 const DEFAULT_CONFIG_DIR_NAME: &str = "manicode";
+
+/// Error resolving the Freebuff config directory from an override, environment,
+/// or home fallback. Shared by native discovery and integration installation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FreebuffConfigDirError {
+    RelativeOverride,
+    MissingHome,
+}
+
+impl FreebuffConfigDirError {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::RelativeOverride => "FREEBUFF_CONFIG_DIR must be an absolute path",
+            Self::MissingHome => "home directory is not set; cannot locate home directory",
+        }
+    }
+}
 const PROJECTS_DIR_NAME: &str = "projects";
 const CHATS_DIR_NAME: &str = "chats";
 const LOG_FILE_NAME: &str = "log.jsonl";
@@ -131,51 +148,148 @@ struct ChatCandidate {
     mtime: Option<SystemTime>,
 }
 
-impl FreebuffProcessObservation {
-    pub(crate) fn from_platform(pid: u32) -> Self {
+/// Platform-facing process probes used by the discovery core. Tests inject a
+/// deterministic probe so discovery can be exercised without real processes.
+pub(crate) trait FreebuffProcessProbe: Send + Sync {
+    fn process_cwd(&self, pid: u32) -> Option<PathBuf>;
+    fn open_file_paths(&self, pid: u32) -> Vec<PathBuf>;
+}
+
+struct PlatformFreebuffProcessProbe;
+
+impl FreebuffProcessProbe for PlatformFreebuffProcessProbe {
+    fn process_cwd(&self, pid: u32) -> Option<PathBuf> {
+        crate::platform::process_cwd(pid)
+    }
+
+    fn open_file_paths(&self, pid: u32) -> Vec<PathBuf> {
+        crate::platform::process_open_file_paths(pid)
+    }
+}
+
+static PLATFORM_FREEBUFF_PROCESS_PROBE: PlatformFreebuffProcessProbe = PlatformFreebuffProcessProbe;
+
+/// Result of observing a pane that is running a Freebuff foreground job.
+/// `chat` is `None` when config/log evidence is missing or cannot be validated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FreebuffPaneDiscovery {
+    pub chat: Option<ActiveFreebuffChat>,
+}
+
+/// Shared Freebuff session discovery core.
+///
+/// Callers own freshness and caching; this type does not throttle or cache.
+/// Pane capture invokes it only from its throttled detection path, keyed by the
+/// foreground PID set. Render, layout, and event-projection paths must not call
+/// it because it probes process state and reads project log files.
+pub(crate) struct FreebuffSessionDiscovery<'a> {
+    probe: &'a dyn FreebuffProcessProbe,
+    config_dir_override: Option<&'a Path>,
+}
+
+impl<'a> FreebuffSessionDiscovery<'a> {
+    /// Production discovery using platform process probes and the process
+    /// environment for config-dir selection (`FREEBUFF_CONFIG_DIR` or default).
+    pub(crate) fn platform() -> FreebuffSessionDiscovery<'static> {
+        FreebuffSessionDiscovery {
+            probe: &PLATFORM_FREEBUFF_PROCESS_PROBE,
+            config_dir_override: None,
+        }
+    }
+
+    /// Discovery with an injected process probe for deterministic tests.
+    #[cfg(test)]
+    pub(crate) fn with_probe(probe: &'a dyn FreebuffProcessProbe) -> Self {
         Self {
-            pid,
-            open_files: crate::platform::process_open_file_paths(pid),
+            probe,
+            config_dir_override: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_config_dir_override(
+        mut self,
+        config_dir_override: Option<&'a Path>,
+    ) -> Self {
+        self.config_dir_override = config_dir_override;
+        self
+    }
+
+    /// Resolve a Freebuff pane from its live foreground job and process probes.
+    ///
+    /// Returns `None` for non-Freebuff jobs or when no absolute foreground
+    /// process cwd exists. Returns `Some` with `chat: None` when the job is
+    /// Freebuff with a cwd but config/log evidence is missing or invalid.
+    pub(crate) fn discover_pane(
+        &self,
+        job: &ForegroundJob,
+        agent_pid: Option<u32>,
+    ) -> Option<FreebuffPaneDiscovery> {
+        if detect::identify_agent_in_job(job).map(|(agent, _)| agent) != Some(Agent::Freebuff) {
+            return None;
+        }
+        let cwd = freebuff_cwd_with(job, agent_pid, |pid| self.probe.process_cwd(pid))?;
+        let config_dir = self.resolve_config_dir()?;
+        let observations: Vec<FreebuffProcessObservation> = job
+            .processes
+            .iter()
+            .map(|process| FreebuffProcessObservation {
+                pid: process.pid,
+                open_files: self.probe.open_file_paths(process.pid),
+            })
+            .collect();
+        let chat = resolve_active_chat_with_observations(&cwd, &config_dir, job, &observations);
+        Some(FreebuffPaneDiscovery { chat })
+    }
+
+    fn resolve_config_dir(&self) -> Option<PathBuf> {
+        if let Some(path) = self.config_dir_override {
+            return absolute_config_dir(path);
+        }
+        let env_override =
+            std::env::var_os(FREEBUFF_CONFIG_DIR_ENV_VAR).filter(|value| !value.is_empty());
+        let home = crate::integration::home_dir().ok();
+        resolve_config_dir(None, env_override.as_deref(), home.as_deref())
     }
 }
 
-/// Resolve the active Freebuff chat for a pane using the platform's process
-/// observations and the current environment for config-dir selection.
-pub(crate) fn resolve_active_chat_for_pane(
-    cwd: &Path,
-    config_dir_override: Option<&Path>,
+fn freebuff_cwd_pids(job: &ForegroundJob, agent_pid: Option<u32>) -> Vec<u32> {
+    let mut pids = Vec::with_capacity(job.processes.len() + 2);
+    if let Some(pid) = agent_pid {
+        pids.push(pid);
+    }
+    pids.extend(
+        job.processes
+            .iter()
+            .filter(|process| detect::identify_agent(&process.name) == Some(Agent::Freebuff))
+            .map(|process| process.pid),
+    );
+    pids.extend(job.processes.iter().map(|process| process.pid));
+    pids.push(job.process_group_id);
+
+    let mut seen = BTreeSet::new();
+    pids.into_iter()
+        .filter(|pid| *pid != 0)
+        .filter(|pid| seen.insert(*pid))
+        .collect()
+}
+
+fn freebuff_cwd_with(
     job: &ForegroundJob,
-) -> Option<ActiveFreebuffChat> {
-    if detect::identify_agent_in_job(job).map(|(agent, _)| agent) != Some(Agent::Freebuff) {
-        return None;
-    }
-
-    let config_dir = match config_dir_override {
-        Some(path) => absolute_config_dir(path)?,
-        None => {
-            let env_override =
-                std::env::var_os(FREEBUFF_CONFIG_DIR_ENV_VAR).filter(|value| !value.is_empty());
-            let home = crate::integration::home_dir().ok();
-            resolve_config_dir(None, env_override.as_deref(), home.as_deref())?
-        }
-    };
-
-    let observations: Vec<FreebuffProcessObservation> = job
-        .processes
-        .iter()
-        .map(|process| FreebuffProcessObservation::from_platform(process.pid))
-        .collect();
-
-    resolve_active_chat_with_observations(cwd, &config_dir, job, &observations)
+    agent_pid: Option<u32>,
+    mut read_cwd: impl FnMut(u32) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    freebuff_cwd_pids(job, agent_pid)
+        .into_iter()
+        .find_map(|pid| read_cwd(pid).filter(|cwd| cwd.is_absolute()))
 }
 
-/// Resolve a Freebuff pane's active chat from an explicit config directory,
+/// Resolve a Freebuff pane's active chat from an explicit cwd, config directory,
 /// foreground job, and process open-file observations.
 ///
 /// Returns `None` unless `job` is identified as Freebuff, has at least one
 /// foreground PID, and has a readable chat log tied to one of those PIDs.
-pub(crate) fn resolve_active_chat_with_observations(
+fn resolve_active_chat_with_observations(
     cwd: &Path,
     config_dir: &Path,
     job: &ForegroundJob,
@@ -256,18 +370,30 @@ fn freebuff_new_chat_title_parts(title: &str) -> Option<bool> {
     is_new_chat.then_some(words.next().is_some())
 }
 
+/// Resolve the Freebuff config directory from an explicit override, the
+/// `FREEBUFF_CONFIG_DIR` environment override, or the home fallback.
+pub(crate) fn resolve_freebuff_config_dir(
+    explicit_override: Option<&Path>,
+    env_override: Option<&OsStr>,
+    home: Option<&Path>,
+) -> Result<PathBuf, FreebuffConfigDirError> {
+    if let Some(path) = explicit_override {
+        return absolute_config_dir(path).ok_or(FreebuffConfigDirError::RelativeOverride);
+    }
+    if let Some(value) = env_override.filter(|value| !value.is_empty()) {
+        return absolute_config_dir(Path::new(value))
+            .ok_or(FreebuffConfigDirError::RelativeOverride);
+    }
+    home.map(|home| home.join(".config").join(DEFAULT_CONFIG_DIR_NAME))
+        .ok_or(FreebuffConfigDirError::MissingHome)
+}
+
 fn resolve_config_dir(
     explicit_override: Option<&Path>,
     env_override: Option<&OsStr>,
     home: Option<&Path>,
 ) -> Option<PathBuf> {
-    if let Some(path) = explicit_override {
-        return absolute_config_dir(path);
-    }
-    if let Some(value) = env_override.filter(|value| !value.is_empty()) {
-        return absolute_config_dir(Path::new(value));
-    }
-    home.map(|home| home.join(".config").join(DEFAULT_CONFIG_DIR_NAME))
+    resolve_freebuff_config_dir(explicit_override, env_override, home).ok()
 }
 
 fn absolute_config_dir(path: &Path) -> Option<PathBuf> {
@@ -301,27 +427,58 @@ fn freebuff_continue_target(job: &ForegroundJob) -> Option<String> {
     }
 }
 
-fn continue_target_from_args<'a>(args: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        let value = if arg == "--continue" {
-            let value = args.next()?;
+struct FreebuffContinueTargetMatch {
+    target: String,
+    start: usize,
+    end: usize,
+}
+
+fn find_freebuff_continue_target<'a>(
+    args: impl IntoIterator<Item = &'a str>,
+) -> Option<FreebuffContinueTargetMatch> {
+    let mut args = args.into_iter().enumerate();
+    while let Some((index, arg)) = args.next() {
+        if arg == "--continue" {
+            let (value_index, value) = args.next()?;
             if value.starts_with('-') {
                 return None;
             }
-            value
-        } else if let Some(value) = arg.strip_prefix("--continue=") {
-            value
-        } else {
-            continue;
-        };
-        if value.is_empty() || value.starts_with('-') || !valid_chat_id(value) {
-            return None;
+            let target = validated_freebuff_continue_target(value)?;
+            return Some(FreebuffContinueTargetMatch {
+                target,
+                start: index,
+                end: value_index + 1,
+            });
         }
-        return crate::agent_resume::AgentSessionRef::id(value)
-            .map(|session_ref| session_ref.value);
+        if let Some(value) = arg.strip_prefix("--continue=") {
+            let target = validated_freebuff_continue_target(value)?;
+            return Some(FreebuffContinueTargetMatch {
+                target,
+                start: index,
+                end: index + 1,
+            });
+        }
     }
     None
+}
+
+fn validated_freebuff_continue_target(value: &str) -> Option<String> {
+    if value.is_empty() || value.starts_with('-') || !valid_chat_id(value) {
+        return None;
+    }
+    crate::agent_resume::AgentSessionRef::id(value).map(|session_ref| session_ref.value)
+}
+
+fn continue_target_from_args<'a>(args: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    find_freebuff_continue_target(args).map(|matched| matched.target)
+}
+
+/// Extract a launch-seeded Freebuff chat id from an exact `freebuff` argument
+/// list. Accepts `--continue <id>` and `--continue=<id>` but rejects extra or
+/// conflicting arguments.
+pub(crate) fn freebuff_continue_launch_target(args: &[String]) -> Option<String> {
+    let matched = find_freebuff_continue_target(args.iter().map(String::as_str))?;
+    (matched.start == 0 && matched.end == args.len()).then_some(matched.target)
 }
 
 fn project_chats_dir(cwd: &Path, config_dir: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -672,6 +829,7 @@ mod tests {
     use crate::platform::ForegroundProcess;
     use std::fs;
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     struct TestDir(PathBuf);
@@ -849,6 +1007,69 @@ mod tests {
                 .join(slug)
                 .join(CHATS_DIR_NAME)
                 .join(chat_id),
+        }
+    }
+
+    struct FixtureProbe {
+        default_cwd: Option<PathBuf>,
+        cwds: BTreeMap<u32, Option<PathBuf>>,
+        open_files: BTreeMap<u32, Vec<PathBuf>>,
+        cwd_probes: AtomicUsize,
+        open_file_probes: AtomicUsize,
+    }
+
+    impl FixtureProbe {
+        fn new(cwd: &Path) -> Self {
+            Self {
+                default_cwd: Some(cwd.to_path_buf()),
+                cwds: BTreeMap::new(),
+                open_files: BTreeMap::new(),
+                cwd_probes: AtomicUsize::new(0),
+                open_file_probes: AtomicUsize::new(0),
+            }
+        }
+
+        fn missing_cwd() -> Self {
+            Self {
+                default_cwd: None,
+                cwds: BTreeMap::new(),
+                open_files: BTreeMap::new(),
+                cwd_probes: AtomicUsize::new(0),
+                open_file_probes: AtomicUsize::new(0),
+            }
+        }
+
+        fn with_pid_cwd(mut self, pid: u32, cwd: Option<PathBuf>) -> Self {
+            self.cwds.insert(pid, cwd);
+            self
+        }
+
+        fn with_open_files(mut self, pid: u32, open_files: Vec<PathBuf>) -> Self {
+            self.open_files.insert(pid, open_files);
+            self
+        }
+
+        fn cwd_probes(&self) -> usize {
+            self.cwd_probes.load(Ordering::Relaxed)
+        }
+
+        fn open_file_probes(&self) -> usize {
+            self.open_file_probes.load(Ordering::Relaxed)
+        }
+    }
+
+    impl FreebuffProcessProbe for FixtureProbe {
+        fn process_cwd(&self, pid: u32) -> Option<PathBuf> {
+            self.cwd_probes.fetch_add(1, Ordering::Relaxed);
+            match self.cwds.get(&pid) {
+                Some(cwd) => cwd.clone(),
+                None => self.default_cwd.clone(),
+            }
+        }
+
+        fn open_file_paths(&self, pid: u32) -> Vec<PathBuf> {
+            self.open_file_probes.fetch_add(1, Ordering::Relaxed);
+            self.open_files.get(&pid).cloned().unwrap_or_default()
         }
     }
 
@@ -1345,14 +1566,24 @@ mod tests {
         );
 
         let job = freebuff_job(700);
-        let resolved = resolve_active_chat_for_pane(&cwd, Some(&explicit_config), &job)
+        let probe = FixtureProbe::new(&cwd);
+        let discovery = FreebuffSessionDiscovery::with_probe(&probe)
+            .with_config_dir_override(Some(&explicit_config));
+        let resolved = discovery
+            .discover_pane(&job, None)
+            .and_then(|discovered| discovered.chat)
             .expect("explicit config dir override resolves");
         assert_eq!(
             resolved,
             expected_chat(&cwd, &explicit_config, override_chat)
         );
+        let relative_probe = FixtureProbe::new(&cwd);
+        let relative_discovery = FreebuffSessionDiscovery::with_probe(&relative_probe)
+            .with_config_dir_override(Some(Path::new("relative/config")));
         assert_eq!(
-            resolve_active_chat_for_pane(&cwd, Some(Path::new("relative/config")), &job),
+            relative_discovery
+                .discover_pane(&job, None)
+                .and_then(|discovered| discovered.chat),
             None,
             "relative config overrides are rejected instead of reading the cwd"
         );
@@ -1680,6 +1911,217 @@ mod tests {
         assert_eq!(
             resolve_active_chat_with_observations(&link, &config, &job, &[]),
             Some(expected_chat(&real_cwd, &config, chat_id))
+        );
+    }
+
+    #[test]
+    fn shared_discovery_selects_cwd_from_the_native_process_and_skips_relative_paths() {
+        let temp = TestDir::new("discovery-cwd");
+        let config = temp.path().join("config");
+        let launcher_cwd = cwd_for(temp.path(), "launcher");
+        let native_cwd = cwd_for(temp.path(), "native");
+        let chat_id = "native-chat";
+        write_log(
+            &config,
+            &native_cwd,
+            chat_id,
+            &[log_line(101, "2026-12-15T04:00:01.000Z", "Prompt")],
+        );
+
+        let job = node_wrapped_freebuff_job(100, 101);
+        let probe = FixtureProbe::new(&native_cwd).with_pid_cwd(100, Some(launcher_cwd));
+        let discovery =
+            FreebuffSessionDiscovery::with_probe(&probe).with_config_dir_override(Some(&config));
+        let discovered = discovery
+            .discover_pane(&job, None)
+            .expect("native freebuff job is discovered");
+        assert_eq!(
+            discovered.chat,
+            Some(expected_chat(&native_cwd, &config, chat_id))
+        );
+
+        let relative_probe = FixtureProbe::missing_cwd()
+            .with_pid_cwd(100, Some(PathBuf::from("relative")))
+            .with_pid_cwd(101, Some(PathBuf::from("/native")));
+        let cwd = freebuff_cwd_with(&job, Some(100), |pid| relative_probe.process_cwd(pid));
+        assert_eq!(
+            cwd.as_deref(),
+            Some(Path::new("/native")),
+            "relative agent cwd must fall through to the next foreground process"
+        );
+    }
+
+    #[test]
+    fn shared_discovery_picks_the_newest_chat_across_multiple_candidate_processes() {
+        let temp = TestDir::new("discovery-multiple-pids");
+        let config = temp.path().join("config");
+        let cwd = cwd_for(temp.path(), "alpha");
+        let old_chat = "old-process-chat";
+        let new_chat = "new-process-chat";
+        let old_log = write_log(
+            &config,
+            &cwd,
+            old_chat,
+            &[log_line(100, "2026-12-15T04:00:01.000Z", "Old prompt")],
+        );
+        let new_log = write_log(
+            &config,
+            &cwd,
+            new_chat,
+            &[log_line(101, "2026-12-15T04:00:02.000Z", "New prompt")],
+        );
+        let job = ForegroundJob {
+            process_group_id: 100,
+            processes: vec![freebuff_process(100), freebuff_process(101)],
+        };
+
+        let probe = FixtureProbe::new(&cwd)
+            .with_open_files(100, vec![old_log])
+            .with_open_files(101, vec![new_log]);
+        let discovery =
+            FreebuffSessionDiscovery::with_probe(&probe).with_config_dir_override(Some(&config));
+        assert_eq!(
+            discovery
+                .discover_pane(&job, None)
+                .and_then(|discovered| discovered.chat),
+            Some(expected_chat(&cwd, &config, new_chat))
+        );
+
+        let fallback_probe = FixtureProbe::new(&cwd);
+        let fallback = FreebuffSessionDiscovery::with_probe(&fallback_probe)
+            .with_config_dir_override(Some(&config));
+        assert_eq!(
+            fallback
+                .discover_pane(&job, None)
+                .and_then(|discovered| discovered.chat),
+            Some(expected_chat(&cwd, &config, new_chat)),
+            "project scan fallback also ranks all matching foreground PIDs"
+        );
+    }
+
+    #[test]
+    fn shared_discovery_tolerates_partial_log_writes_without_losing_valid_evidence() {
+        let temp = TestDir::new("discovery-partial-log");
+        let config = temp.path().join("config");
+        let cwd = cwd_for(temp.path(), "alpha");
+        let valid_chat = "valid-chat";
+        write_log(
+            &config,
+            &cwd,
+            valid_chat,
+            &[log_line(800, "2026-12-15T04:00:01.000Z", "Prompt")],
+        );
+        let chats = config
+            .join(PROJECTS_DIR_NAME)
+            .join("alpha")
+            .join(CHATS_DIR_NAME);
+        let partial_chat = "partial-chat";
+        let partial_dir = chats.join(partial_chat);
+        fs::create_dir_all(&partial_dir).expect("create partial chat dir");
+        let partial_log = partial_dir.join(LOG_FILE_NAME);
+        fs::write(
+            &partial_log,
+            "{\"pid\":800,\"timestamp\":\"2026-12-15T04:00:09.000Z\",\"msg\":\"incomplete",
+        )
+        .expect("write truncated log");
+
+        let job = freebuff_job(800);
+        let probe = FixtureProbe::new(&cwd);
+        let discovery =
+            FreebuffSessionDiscovery::with_probe(&probe).with_config_dir_override(Some(&config));
+        assert_eq!(
+            discovery
+                .discover_pane(&job, None)
+                .and_then(|discovered| discovered.chat),
+            Some(expected_chat(&cwd, &config, valid_chat)),
+            "a truncated log line must not hide valid chat evidence"
+        );
+
+        fs::write(
+            &partial_log,
+            format!(
+                "{}\n{{\"pid\":800,\"timestamp\":\"2026-12-15T04:00:10.000Z\",\"msg\":\"still writing",
+                log_line(800, "2026-12-15T04:00:08.000Z", "Newer prompt")
+            ),
+        )
+        .expect("write valid line with incomplete tail");
+        assert_eq!(
+            discovery
+                .discover_pane(&job, None)
+                .and_then(|discovered| discovered.chat),
+            Some(expected_chat(&cwd, &config, partial_chat)),
+            "complete lines before an incomplete tail remain usable"
+        );
+    }
+
+    #[test]
+    fn shared_discovery_handles_missing_config_logs_and_non_freebuff_jobs() {
+        let temp = TestDir::new("discovery-missing");
+        let cwd = cwd_for(temp.path(), "alpha");
+        let job = freebuff_job(900);
+        let probe = FixtureProbe::new(&cwd);
+        let missing_config = temp.path().join("missing-config");
+        let discovery = FreebuffSessionDiscovery::with_probe(&probe)
+            .with_config_dir_override(Some(&missing_config));
+        let discovered = discovery
+            .discover_pane(&job, None)
+            .expect("a Freebuff job with a cwd is observed");
+        assert!(discovered.chat.is_none());
+
+        let empty_config = temp.path().join("empty-config");
+        fs::create_dir_all(&empty_config).expect("create empty config");
+        let empty_discovery = FreebuffSessionDiscovery::with_probe(&probe)
+            .with_config_dir_override(Some(&empty_config));
+        assert!(empty_discovery
+            .discover_pane(&job, None)
+            .expect("config without project logs is observed")
+            .chat
+            .is_none());
+
+        let missing_cwd_probe = FixtureProbe::missing_cwd();
+        let missing_cwd = FreebuffSessionDiscovery::with_probe(&missing_cwd_probe)
+            .with_config_dir_override(Some(&empty_config));
+        assert!(
+            missing_cwd.discover_pane(&job, None).is_none(),
+            "a job without a readable cwd is not capturable"
+        );
+        assert_eq!(
+            missing_cwd_probe.open_file_probes(),
+            0,
+            "cwd failure must not trigger open-file scanning"
+        );
+
+        let shell_probe = FixtureProbe::new(&cwd);
+        let shell_discovery = FreebuffSessionDiscovery::with_probe(&shell_probe);
+        assert!(shell_discovery
+            .discover_pane(&shell_job(900), None)
+            .is_none());
+        assert_eq!(shell_probe.cwd_probes(), 0);
+        assert_eq!(shell_probe.open_file_probes(), 0);
+    }
+
+    #[test]
+    fn launch_continue_target_uses_the_shared_parser_for_both_argument_forms() {
+        let chat_id = "2026-12-15T04-11-45.643Z";
+        assert_eq!(
+            freebuff_continue_launch_target(&["--continue".into(), chat_id.into()]),
+            Some(chat_id.to_string())
+        );
+        assert_eq!(
+            freebuff_continue_launch_target(&[format!("--continue={chat_id}")]),
+            Some(chat_id.to_string())
+        );
+        assert_eq!(
+            freebuff_continue_launch_target(&[
+                "--continue".into(),
+                chat_id.into(),
+                "--extra".into(),
+            ]),
+            None
+        );
+        assert_eq!(
+            freebuff_continue_launch_target(&["--continue=../escape".into()]),
+            None
         );
     }
 }
