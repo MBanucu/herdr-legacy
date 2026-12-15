@@ -21,7 +21,10 @@
 //!   startup logs into a new timestamp directory and records the restored chat
 //!   id in a `Loaded chat state from chat directory` record before subsequent
 //!   logs move to the resumed chat directory; that hint is followed and
-//!   validated. Other platforms always use this scan fallback.
+//!   validated. Until that hint appears, a startup-preamble-only directory for
+//!   a job launched with `--continue <chat-id>` is ignored so a stop/restart
+//!   cannot persist the transient directory as the active chat. Other platforms
+//!   always use this scan fallback.
 //!
 //! The native `freebuff` process writes the log records (a Node launcher
 //! wrapper does not), so the supplied [`ForegroundJob`] must include the
@@ -62,6 +65,14 @@ const PROJECTS_DIR_NAME: &str = "projects";
 const CHATS_DIR_NAME: &str = "chats";
 const LOG_FILE_NAME: &str = "log.jsonl";
 const LOADED_CHAT_STATE_MSG: &str = "Loaded chat state from chat directory";
+const STARTUP_PREAMBLE_MESSAGES: &[&str] = &[
+    "Auth token stays in the credentials file (keychain unavailable)",
+    "Enhanced CLI fingerprint generated successfully",
+    "Removed stale renderer library copies from the temp directory",
+    "[chat-runtime] Freebuff session over; holding queued messages until rejoin",
+    "Loaded chat state from chat directory",
+    "No readable state files in chat directory",
+];
 const MAX_LOG_LINE_BYTES: usize = 64 * 1024;
 
 /// The resolved active Freebuff chat for one pane.
@@ -103,6 +114,7 @@ enum LoadedStateHint {
 struct LogEvidence {
     latest_pid_timestamp: Option<String>,
     loaded_hint: Option<LoadedStateHint>,
+    has_activity: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -178,11 +190,22 @@ pub(crate) fn resolve_active_chat_with_observations(
     }
 
     let (chats_dir, canonical_chats) = project_chats_dir(cwd, config_dir)?;
+    let continue_target = freebuff_continue_target(job);
 
-    let mut candidates =
-        candidates_from_observations(&chats_dir, &canonical_chats, observations, &job_pids);
+    let mut candidates = candidates_from_observations(
+        &chats_dir,
+        &canonical_chats,
+        observations,
+        &job_pids,
+        continue_target.as_deref(),
+    );
     if candidates.is_empty() {
-        candidates = candidates_from_project_scan(&chats_dir, &canonical_chats, &job_pids);
+        candidates = candidates_from_project_scan(
+            &chats_dir,
+            &canonical_chats,
+            &job_pids,
+            continue_target.as_deref(),
+        );
     }
 
     select_candidate(candidates).map(|candidate| ActiveFreebuffChat {
@@ -210,6 +233,53 @@ fn absolute_config_dir(path: &Path) -> Option<PathBuf> {
         return None;
     }
     Some(path.to_path_buf())
+}
+
+fn freebuff_continue_target(job: &ForegroundJob) -> Option<String> {
+    let mut targets = BTreeSet::new();
+    for process in &job.processes {
+        let target = process
+            .argv
+            .as_deref()
+            .and_then(|argv| continue_target_from_args(argv.iter().map(String::as_str)))
+            .or_else(|| {
+                process
+                    .cmdline
+                    .as_deref()
+                    .and_then(|cmdline| continue_target_from_args(cmdline.split_whitespace()))
+            });
+        if let Some(target) = target {
+            targets.insert(target);
+        }
+    }
+    if targets.len() == 1 {
+        targets.into_iter().next()
+    } else {
+        None
+    }
+}
+
+fn continue_target_from_args<'a>(args: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let value = if arg == "--continue" {
+            let value = args.next()?;
+            if value.starts_with('-') {
+                return None;
+            }
+            value
+        } else if let Some(value) = arg.strip_prefix("--continue=") {
+            value
+        } else {
+            continue;
+        };
+        if value.is_empty() || value.starts_with('-') || !valid_chat_id(value) {
+            return None;
+        }
+        return crate::agent_resume::AgentSessionRef::id(value)
+            .map(|session_ref| session_ref.value);
+    }
+    None
 }
 
 fn project_chats_dir(cwd: &Path, config_dir: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -308,6 +378,7 @@ fn candidates_from_observations(
     canonical_chats: &Path,
     observations: &[FreebuffProcessObservation],
     job_pids: &BTreeSet<u32>,
+    continue_target: Option<&str>,
 ) -> Vec<ChatCandidate> {
     let mut candidates = Vec::new();
     for observation in observations {
@@ -315,9 +386,13 @@ fn candidates_from_observations(
             continue;
         }
         for open_path in &observation.open_files {
-            if let Some(candidate) =
-                candidate_from_open_log(chats_dir, canonical_chats, open_path, job_pids)
-            {
+            if let Some(candidate) = candidate_from_open_log(
+                chats_dir,
+                canonical_chats,
+                open_path,
+                job_pids,
+                continue_target,
+            ) {
                 candidates.push(candidate);
             }
         }
@@ -330,6 +405,7 @@ fn candidate_from_open_log(
     canonical_chats: &Path,
     open_path: &Path,
     job_pids: &BTreeSet<u32>,
+    continue_target: Option<&str>,
 ) -> Option<ChatCandidate> {
     if open_path.file_name() != Some(OsStr::new(LOG_FILE_NAME)) {
         return None;
@@ -346,13 +422,21 @@ fn candidate_from_open_log(
     }
 
     let evidence = scan_log(&log_path, job_pids)?;
-    evidence_to_candidate(chats_dir, canonical_chats, chat_id, &log_path, evidence)
+    evidence_to_candidate(
+        chats_dir,
+        canonical_chats,
+        chat_id,
+        &log_path,
+        evidence,
+        continue_target,
+    )
 }
 
 fn candidates_from_project_scan(
     chats_dir: &Path,
     canonical_chats: &Path,
     job_pids: &BTreeSet<u32>,
+    continue_target: Option<&str>,
 ) -> Vec<ChatCandidate> {
     let Ok(entries) = std::fs::read_dir(chats_dir) else {
         return Vec::new();
@@ -372,9 +456,14 @@ fn candidates_from_project_scan(
         let Some(evidence) = scan_log(&log_path, job_pids) else {
             continue;
         };
-        if let Some(candidate) =
-            evidence_to_candidate(chats_dir, canonical_chats, chat_id, &log_path, evidence)
-        {
+        if let Some(candidate) = evidence_to_candidate(
+            chats_dir,
+            canonical_chats,
+            chat_id,
+            &log_path,
+            evidence,
+            continue_target,
+        ) {
             candidates.push(candidate);
         }
     }
@@ -388,6 +477,7 @@ fn scan_log(log_path: &Path, job_pids: &BTreeSet<u32>) -> Option<LogEvidence> {
     let mut line_no: u64 = 0;
     let mut latest_pid: Option<(String, u64)> = None;
     let mut loaded_hint: Option<(LoadedStateHint, u64)> = None;
+    let mut has_activity = false;
 
     loop {
         buffer.clear();
@@ -420,6 +510,13 @@ fn scan_log(log_path: &Path, job_pids: &BTreeSet<u32>) -> Option<LogEvidence> {
         if is_newer {
             latest_pid = Some((timestamp.clone(), line_no));
         }
+        if record
+            .msg
+            .as_deref()
+            .is_none_or(|msg| !STARTUP_PREAMBLE_MESSAGES.contains(&msg))
+        {
+            has_activity = true;
+        }
 
         if record.msg.as_deref() == Some(LOADED_CHAT_STATE_MSG) {
             let hint = record
@@ -448,6 +545,7 @@ fn scan_log(log_path: &Path, job_pids: &BTreeSet<u32>) -> Option<LogEvidence> {
     Some(LogEvidence {
         latest_pid_timestamp: latest_pid.map(|(timestamp, _)| timestamp),
         loaded_hint: loaded_hint.map(|(hint, _)| hint),
+        has_activity,
     })
 }
 
@@ -457,6 +555,7 @@ fn evidence_to_candidate(
     log_chat_id: &str,
     log_path: &Path,
     evidence: LogEvidence,
+    continue_target: Option<&str>,
 ) -> Option<ChatCandidate> {
     let mtime = std::fs::metadata(log_path)
         .ok()
@@ -478,6 +577,10 @@ fn evidence_to_candidate(
         }
         Some(LoadedStateHint::Invalid) => None,
         None => {
+            if continue_target.is_some_and(|target| target != log_chat_id) && !evidence.has_activity
+            {
+                return None;
+            }
             let timestamp = evidence.latest_pid_timestamp?;
             let chat_dir = validate_chat_dir(chats_dir, canonical_chats, log_chat_id)?;
             Some(ChatCandidate {
@@ -645,6 +748,39 @@ mod tests {
         }
     }
 
+    fn continued_freebuff_job(launcher_pid: u32, native_pid: u32, chat_id: &str) -> ForegroundJob {
+        ForegroundJob {
+            process_group_id: launcher_pid,
+            processes: vec![
+                ForegroundProcess {
+                    pid: launcher_pid,
+                    name: "MainThread".to_string(),
+                    argv0: Some("node".to_string()),
+                    argv: Some(vec![
+                        "node".to_string(),
+                        "/home/user/.local/bin/freebuff".to_string(),
+                        "--continue".to_string(),
+                        chat_id.to_string(),
+                    ]),
+                    cmdline: Some(format!(
+                        "node /home/user/.local/bin/freebuff --continue {chat_id}"
+                    )),
+                },
+                ForegroundProcess {
+                    pid: native_pid,
+                    name: "freebuff".to_string(),
+                    argv0: Some("freebuff".to_string()),
+                    argv: Some(vec![
+                        "freebuff".to_string(),
+                        "--continue".to_string(),
+                        chat_id.to_string(),
+                    ]),
+                    cmdline: Some(format!("freebuff --continue {chat_id}")),
+                },
+            ],
+        }
+    }
+
     fn shell_job(pid: u32) -> ForegroundJob {
         ForegroundJob {
             process_group_id: pid,
@@ -754,6 +890,193 @@ mod tests {
         let active = resolve_active_chat_with_observations(&cwd, &config, &job, &both_fds)
             .expect("continued active log resolves with both descriptors open");
         assert_eq!(active, expected_chat(&cwd, &config, old_chat));
+    }
+
+    #[test]
+    fn continued_job_ignores_startup_preamble_directory_until_loaded_hint() {
+        let temp = TestDir::new("continue-startup-window");
+        let config = temp.path().join("config");
+        let cwd = cwd_for(temp.path(), "alpha");
+        let old_chat = "2026-12-15T04-11-45.643Z";
+        let startup_chat = "2026-12-15T04-11-57.217Z";
+
+        let _old_log = write_log(
+            &config,
+            &cwd,
+            old_chat,
+            &[log_line(
+                100,
+                "2026-12-15T04:11:51.000Z",
+                "Main prompt finished",
+            )],
+        );
+        let startup_lines = [
+            log_line(
+                200,
+                "2026-12-15T04:11:57.300Z",
+                "Auth token stays in the credentials file (keychain unavailable)",
+            ),
+            log_line(
+                200,
+                "2026-12-15T04:11:57.400Z",
+                "Enhanced CLI fingerprint generated successfully",
+            ),
+            log_line(
+                200,
+                "2026-12-15T04:11:58.300Z",
+                "[chat-runtime] Freebuff session over; holding queued messages until rejoin",
+            ),
+        ];
+        let startup_log = write_log(&config, &cwd, startup_chat, &startup_lines);
+        let job = continued_freebuff_job(199, 200, old_chat);
+        let startup_fd = vec![observation(200, vec![startup_log])];
+
+        assert_eq!(
+            resolve_active_chat_with_observations(&cwd, &config, &job, &startup_fd),
+            None,
+            "startup-only --continue log must not replace the restored chat"
+        );
+        assert_eq!(
+            resolve_active_chat_with_observations(&cwd, &config, &job, &[]),
+            None,
+            "project scan fallback also ignores startup-only --continue log"
+        );
+
+        let mut with_hint = startup_lines.to_vec();
+        with_hint.push(loaded_chat_line(200, "2026-12-15T04:11:58.399Z", old_chat));
+        let startup_log = write_log(&config, &cwd, startup_chat, &with_hint);
+        let startup_fd = vec![observation(200, vec![startup_log])];
+        assert_eq!(
+            resolve_active_chat_with_observations(&cwd, &config, &job, &startup_fd),
+            Some(expected_chat(&cwd, &config, old_chat))
+        );
+        assert_eq!(
+            resolve_active_chat_with_observations(&cwd, &config, &job, &[]),
+            Some(expected_chat(&cwd, &config, old_chat))
+        );
+    }
+
+    #[test]
+    fn continued_job_allows_new_chat_activity_after_new_command() {
+        let temp = TestDir::new("continue-new-chat");
+        let config = temp.path().join("config");
+        let cwd = cwd_for(temp.path(), "alpha");
+        let old_chat = "2026-12-15T04-11-45.643Z";
+        let startup_chat = "2026-12-15T04-11-57.217Z";
+        let new_chat = "2026-12-15T04-12-10.000Z";
+
+        let _old_log = write_log(
+            &config,
+            &cwd,
+            old_chat,
+            &[log_line(100, "2026-12-15T04:11:51.000Z", "Old prompt")],
+        );
+        let startup_log = write_log(
+            &config,
+            &cwd,
+            startup_chat,
+            &[
+                log_line(
+                    200,
+                    "2026-12-15T04:11:57.300Z",
+                    "Auth token stays in the credentials file (keychain unavailable)",
+                ),
+                log_line(
+                    200,
+                    "2026-12-15T04:11:58.300Z",
+                    "[chat-runtime] Freebuff session over; holding queued messages until rejoin",
+                ),
+            ],
+        );
+        let new_log = write_log(
+            &config,
+            &cwd,
+            new_chat,
+            &[
+                log_line(
+                    200,
+                    "2026-12-15T04:12:10.100Z",
+                    "[send-message] Sending message with sdk run config",
+                ),
+                log_line(200, "2026-12-15T04:12:10.200Z", "Main prompt finished"),
+            ],
+        );
+        let job = continued_freebuff_job(199, 200, old_chat);
+        let observations = vec![observation(200, vec![startup_log, new_log])];
+
+        assert_eq!(
+            resolve_active_chat_with_observations(&cwd, &config, &job, &observations),
+            Some(expected_chat(&cwd, &config, new_chat)),
+            "a /new chat with real log activity must still win over --continue startup"
+        );
+        assert_eq!(
+            resolve_active_chat_with_observations(&cwd, &config, &job, &[]),
+            Some(expected_chat(&cwd, &config, new_chat))
+        );
+    }
+
+    #[test]
+    fn continue_launch_target_parsing_requires_one_valid_target() {
+        let chat_id = "2026-12-15T04-11-45.643Z";
+        let job = continued_freebuff_job(199, 200, chat_id);
+        assert_eq!(freebuff_continue_target(&job).as_deref(), Some(chat_id));
+
+        let cmdline_only = ForegroundJob {
+            process_group_id: 200,
+            processes: vec![ForegroundProcess {
+                pid: 200,
+                name: "freebuff".to_string(),
+                argv0: Some("freebuff".to_string()),
+                argv: None,
+                cmdline: Some(format!("freebuff --continue {chat_id}")),
+            }],
+        };
+        assert_eq!(
+            freebuff_continue_target(&cmdline_only).as_deref(),
+            Some(chat_id)
+        );
+
+        let equals_form = ForegroundJob {
+            process_group_id: 200,
+            processes: vec![ForegroundProcess {
+                pid: 200,
+                name: "freebuff".to_string(),
+                argv0: Some("freebuff".to_string()),
+                argv: Some(vec![
+                    "freebuff".to_string(),
+                    format!("--continue={chat_id}"),
+                ]),
+                cmdline: None,
+            }],
+        };
+        assert_eq!(
+            freebuff_continue_target(&equals_form).as_deref(),
+            Some(chat_id)
+        );
+
+        let invalid = ForegroundJob {
+            process_group_id: 200,
+            processes: vec![ForegroundProcess {
+                pid: 200,
+                name: "freebuff".to_string(),
+                argv0: Some("freebuff".to_string()),
+                argv: Some(vec![
+                    "freebuff".to_string(),
+                    "--continue".to_string(),
+                    "../escape".to_string(),
+                ]),
+                cmdline: None,
+            }],
+        };
+        assert_eq!(freebuff_continue_target(&invalid), None);
+
+        let mut conflicting = continued_freebuff_job(199, 200, chat_id);
+        conflicting.processes[1].argv = Some(vec![
+            "freebuff".to_string(),
+            "--continue".to_string(),
+            "other-chat".to_string(),
+        ]);
+        assert_eq!(freebuff_continue_target(&conflicting), None);
     }
 
     #[test]
