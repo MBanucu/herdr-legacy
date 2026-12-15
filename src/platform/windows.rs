@@ -2768,6 +2768,13 @@ fn nul_terminated_utf16_to_string(buffer: &[u16]) -> String {
     String::from_utf16_lossy(&buffer[..len])
 }
 
+/// Open file descriptor inspection is only implemented on Linux; callers use
+/// chat-log PID scanning as the cross-platform fallback.
+#[allow(dead_code)] // Used by the native Freebuff resolver; runtime wiring is tracked by issue #23.
+pub fn process_open_file_paths(_pid: u32) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 pub fn session_processes(child_pid: u32) -> Vec<u32> {
     if child_pid == 0 {
         return Vec::new();
