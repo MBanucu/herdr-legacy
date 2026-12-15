@@ -23,9 +23,6 @@ mod config;
 mod copy_mode;
 mod detect;
 mod events;
-// Issue #23 wires this resolver into pane/app persistence; until then it is
-// exercised by its unit tests.
-#[allow(dead_code)]
 mod freebuff_session;
 use ghostty_vt as ghostty;
 mod handoff_runtime;
