@@ -589,9 +589,31 @@ impl AgentOscStateTracker {
 }
 
 // `Some(None)` is an explicit root clear. Absent and empty ids both address the root.
+//
+// Producers such as Freebuff tag reports with a simple `id` (e.g.
+// `id=freebuff:app=freebuff`) so their clear only addresses their own record.
+// Herdr keeps a single program-status record per pane, so we validate the id
+// as a bounded ASCII token and otherwise collapse accepted reports into that
+// one record. This is intentionally conservative: id-scoped reports cannot
+// create per-id records or bypass the existing payload/control-character
+// limits, and an id-scoped `clear` clears the pane record just like root clear.
+const MAX_PROGRAM_STATUS_PAYLOAD_BYTES: usize = 4096 - b"\x1b]7501;".len() - b"\x1b\\".len();
+const MAX_PROGRAM_STATUS_ID_BYTES: usize = 32;
+
+fn is_valid_program_status_id(id: &str) -> bool {
+    let mut bytes = id.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    id.len() <= MAX_PROGRAM_STATUS_ID_BYTES
+        && first.is_ascii_alphanumeric()
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
 fn parse_program_status(payload: &[u8]) -> Option<Option<ProgramStatus>> {
-    const MAX_PAYLOAD_BYTES: usize = 4096 - b"\x1b]7501;".len() - b"\x1b\\".len();
-    if payload.len() > MAX_PAYLOAD_BYTES || payload.iter().any(|b| b.is_ascii_control()) {
+    if payload.len() > MAX_PROGRAM_STATUS_PAYLOAD_BYTES
+        || payload.iter().any(|b| b.is_ascii_control())
+    {
         return None;
     }
     let mut state = None;
@@ -605,7 +627,8 @@ fn parse_program_status(payload: &[u8]) -> Option<Option<ProgramStatus>> {
             return None;
         }
         match key {
-            "id" if !value.is_empty() => return None,
+            "id" if !value.is_empty() && !is_valid_program_status_id(value) => return None,
+            "id" => {}
             "state" => state = Some(value),
             "app" if value.len() > 32 => return None,
             "app" => agent = parse_agent_label(value),
@@ -1220,6 +1243,153 @@ mod tests {
         let t = AgentOscStateTracker::default();
         assert_eq!(t.latest_title(), "");
         assert_eq!(t.latest_progress(), "");
+    }
+
+    // -----------------------------------------------------------------------
+    // OSC 7501 program status tests
+    // -----------------------------------------------------------------------
+
+    fn reported_status(
+        state: AgentState,
+        agent: Option<crate::detect::Agent>,
+    ) -> Option<Option<ProgramStatus>> {
+        Some(Some(ProgramStatus { state, agent }))
+    }
+
+    #[test]
+    fn program_status_preserves_root_id_and_clear_behavior() {
+        use crate::detect::Agent;
+
+        assert_eq!(
+            parse_program_status(b"state=working:app=claude-code"),
+            reported_status(AgentState::Working, Some(Agent::Claude))
+        );
+        assert_eq!(
+            parse_program_status(b"state=blocked:kind=permission:id=:app=pi"),
+            reported_status(AgentState::Blocked, Some(Agent::Pi))
+        );
+        assert_eq!(
+            parse_program_status(b"state=done:app=pi:id="),
+            reported_status(AgentState::Idle, Some(Agent::Pi))
+        );
+        assert_eq!(parse_program_status(b"state=clear"), Some(None));
+        assert_eq!(parse_program_status(b"state=clear:id="), Some(None));
+        // Accepted simple ids collapse into Herdr's single pane status record.
+        assert_eq!(parse_program_status(b"state=clear:id=child"), Some(None));
+        assert_eq!(parse_program_status(b"state=bogus"), None);
+    }
+
+    #[test]
+    fn program_status_accepts_freebuff_id_and_maps_agent_identity() {
+        use crate::detect::Agent;
+
+        for (payload, expected) in [
+            (
+                &b"state=working:id=freebuff:app=freebuff"[..],
+                reported_status(AgentState::Working, Some(Agent::Freebuff)),
+            ),
+            (
+                b"state=blocked:kind=question:id=freebuff:app=freebuff",
+                reported_status(AgentState::Blocked, Some(Agent::Freebuff)),
+            ),
+            (
+                b"state=idle:id=freebuff:app=freebuff",
+                reported_status(AgentState::Idle, Some(Agent::Freebuff)),
+            ),
+            (
+                b"state=done:id=freebuff:app=freebuff",
+                reported_status(AgentState::Idle, Some(Agent::Freebuff)),
+            ),
+            (
+                b"state=error:id=freebuff:app=freebuff",
+                reported_status(AgentState::Idle, Some(Agent::Freebuff)),
+            ),
+            (b"state=clear:id=freebuff:app=freebuff", Some(None)),
+        ] {
+            assert_eq!(
+                parse_program_status(payload),
+                expected,
+                "payload={}",
+                String::from_utf8_lossy(payload)
+            );
+        }
+    }
+
+    #[test]
+    fn program_status_accepts_mixed_field_order_and_simple_ids() {
+        use crate::detect::Agent;
+
+        assert_eq!(
+            parse_program_status(b"id=freebuff:app=freebuff:state=working"),
+            reported_status(AgentState::Working, Some(Agent::Freebuff))
+        );
+        assert_eq!(
+            parse_program_status(b"app=freebuff:kind=question:state=blocked:id=freebuff"),
+            reported_status(AgentState::Blocked, Some(Agent::Freebuff))
+        );
+        assert_eq!(
+            parse_program_status(b"kind=question:id=freebuff:state=working:app=freebuff"),
+            reported_status(AgentState::Working, Some(Agent::Freebuff))
+        );
+        assert_eq!(
+            parse_program_status(b"state=idle:id=child-app_2.0"),
+            reported_status(AgentState::Idle, None)
+        );
+        assert_eq!(
+            parse_program_status(b"state=error:unknown=value:id=Freebuff1:app=freebuff"),
+            reported_status(AgentState::Idle, Some(Agent::Freebuff))
+        );
+    }
+
+    #[test]
+    fn program_status_rejects_malformed_and_oversized_ids() {
+        use crate::detect::Agent;
+
+        for payload in [
+            &b"state=working:id=free buff:app=freebuff"[..],
+            b"state=working:id=free/buff:app=freebuff",
+            b"state=working:id=free=buff:app=freebuff",
+            b"state=working:id=-freebuff:app=freebuff",
+            b"state=working:id=.freebuff:app=freebuff",
+            b"state=working:id=freebuff!:app=freebuff",
+            b"state=working:id=freebuff\x01:app=freebuff",
+            b"state=working:id=f\xc3\xa9ebuff:app=freebuff",
+            b"state=clear:id=bad id:app=freebuff",
+        ] {
+            assert_eq!(
+                parse_program_status(payload),
+                None,
+                "payload={}",
+                String::from_utf8_lossy(payload)
+            );
+        }
+
+        let max_id = "a".repeat(MAX_PROGRAM_STATUS_ID_BYTES);
+        let valid = format!("state=working:id={max_id}:app=freebuff");
+        assert_eq!(
+            parse_program_status(valid.as_bytes()),
+            reported_status(AgentState::Working, Some(Agent::Freebuff))
+        );
+
+        let oversized_id = "a".repeat(MAX_PROGRAM_STATUS_ID_BYTES + 1);
+        let invalid = format!("state=working:id={oversized_id}:app=freebuff");
+        assert_eq!(parse_program_status(invalid.as_bytes()), None);
+    }
+
+    #[test]
+    fn program_status_preserves_payload_limit_with_id() {
+        use crate::detect::Agent;
+
+        let mut payload = Vec::from(b"state=working:id=freebuff:app=freebuff".as_slice());
+        while payload.len() < MAX_PROGRAM_STATUS_PAYLOAD_BYTES {
+            payload.push(b' ');
+        }
+        assert_eq!(
+            parse_program_status(&payload),
+            reported_status(AgentState::Working, Some(Agent::Freebuff))
+        );
+        payload.push(b' ');
+        assert_eq!(parse_program_status(&payload), None);
     }
 
     // -----------------------------------------------------------------------
