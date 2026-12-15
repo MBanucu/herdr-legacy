@@ -2057,7 +2057,7 @@ fn windows_executable_machine_is_compatible(machine: u16, native_machine: u16) -
 
 #[cfg(not(windows))]
 fn default_pane_shell() -> String {
-    "/bin/sh".into()
+    crate::platform::DEFAULT_PANE_SHELL.into()
 }
 
 #[derive(Clone, Copy)]
@@ -4758,6 +4758,16 @@ mod tests {
             pane_shell_from("", Some("c:\\windows\\system32\\cmd.exe".to_string())),
             default_pane_shell()
         );
+    }
+
+    #[cfg(target_os = "android")]
+    #[test]
+    fn pane_shell_without_shell_env_uses_termux_prefix() {
+        // Pane selection passes a concrete executable to portable-pty, so its
+        // own default-shell discovery cannot correct a wrong fallback here.
+        let expected = "/data/data/com.termux/files/usr/bin/sh";
+        assert_eq!(pane_shell_from("", None), expected);
+        assert_eq!(pane_shell_from("  ", Some("  ".to_string())), expected);
     }
 
     #[test]
