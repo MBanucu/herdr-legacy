@@ -223,6 +223,12 @@ pub fn process_cwd(_pid: u32) -> Option<PathBuf> {
 }
 
 /// Unsupported platform stub.
+#[allow(dead_code)] // Used by the native Freebuff resolver; runtime wiring is tracked by issue #23.
+pub fn process_open_file_paths(_pid: u32) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// Unsupported platform stub.
 pub fn session_processes(_child_pid: u32) -> Vec<u32> {
     Vec::new()
 }
