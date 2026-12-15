@@ -139,13 +139,18 @@ pub fn persisted_session_from_launch_args(
     let [command, session_id] = args else {
         return None;
     };
-    if agent != crate::detect::Agent::Codex || command != "resume" || session_id.starts_with('-') {
+    let (source, agent_label, resume_command) = match agent {
+        crate::detect::Agent::Codex => ("herdr:codex", "codex", "resume"),
+        crate::detect::Agent::Freebuff => ("herdr:freebuff", "freebuff", "--continue"),
+        _ => return None,
+    };
+    if command != resume_command || session_id.starts_with('-') {
         return None;
     }
 
     Some(PersistedAgentSession {
-        source: "herdr:codex".into(),
-        agent: "codex".into(),
+        source: source.into(),
+        agent: agent_label.into(),
         session_ref: AgentSessionRef::id(session_id.clone())?,
     })
 }
@@ -172,6 +177,7 @@ pub fn is_reserved_native_state_source(source: &str, agent: &str) -> bool {
             | ("herdr:qwen", "qwen")
             | ("herdr:cursor", "cursor")
             | ("herdr:grok", "grok")
+            | ("herdr:freebuff", "freebuff")
     )
 }
 
@@ -220,6 +226,13 @@ pub fn plan(source: &str, agent: &str, session_ref: &AgentSessionRef) -> Option<
         }
         ("herdr:droid", "droid", AgentSessionRefKind::Id) => {
             vec!["droid".into(), "--resume".into(), session_ref.value.clone()]
+        }
+        ("herdr:freebuff", "freebuff", AgentSessionRefKind::Id) => {
+            vec![
+                "freebuff".into(),
+                "--continue".into(),
+                session_ref.value.clone(),
+            ]
         }
         ("herdr:kimi", "kimi", AgentSessionRefKind::Id) => {
             vec!["kimi".into(), "--session".into(), session_ref.value.clone()]
@@ -346,6 +359,7 @@ pub(crate) fn is_official_agent_source(source: &str, agent: &str) -> bool {
             | ("herdr:antigravity_cli", "agy")
             | ("herdr:grok", "grok")
             | ("herdr:letta", "letta")
+            | ("herdr:freebuff", "freebuff")
     )
 }
 
@@ -409,6 +423,10 @@ mod tests {
         assert!(is_reserved_native_state_source("herdr:claude", "claude"));
         assert!(is_reserved_native_state_source("herdr:codex", "codex"));
         assert!(is_reserved_native_state_source("herdr:devin", "devin"));
+        assert!(is_reserved_native_state_source(
+            "herdr:freebuff",
+            "freebuff"
+        ));
         assert!(!is_reserved_native_state_source("herdr:kimi", "kimi"));
         assert!(!is_reserved_native_state_source(
             "herdr:opencode",
@@ -448,6 +466,145 @@ mod tests {
             ]
         )
         .is_none());
+    }
+
+    #[test]
+    fn freebuff_continue_launch_args_record_a_session() {
+        let chat_id = "2026-12-15T03-35-05.448Z";
+        let session = persisted_session_from_launch_args(
+            crate::detect::Agent::Freebuff,
+            &["--continue".into(), chat_id.into()],
+        )
+        .expect("freebuff --continue <id> should record its session");
+        assert_eq!(session.source, "herdr:freebuff");
+        assert_eq!(session.agent, "freebuff");
+        assert_eq!(session.session_ref, AgentSessionRef::id(chat_id).unwrap());
+
+        for args in [
+            vec!["--continue".to_string()],
+            vec!["--continue".to_string(), "--last".to_string()],
+            vec![
+                "--continue".to_string(),
+                chat_id.to_string(),
+                "--extra".to_string(),
+            ],
+            vec!["resume".to_string(), chat_id.to_string()],
+            vec!["--continue".to_string(), "bad\nid".to_string()],
+            vec!["--continue".to_string(), String::new()],
+        ] {
+            assert!(
+                persisted_session_from_launch_args(crate::detect::Agent::Freebuff, &args).is_none(),
+                "{args:?}"
+            );
+        }
+        assert!(persisted_session_from_launch_args(
+            crate::detect::Agent::Codex,
+            &["--continue".into(), chat_id.into()]
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn freebuff_plan_uses_continue_and_dedupes_by_chat_id() {
+        let chat_id = "2026-12-15T03-35-05.448Z";
+        let session_ref = AgentSessionRef::id(chat_id).unwrap();
+        let freebuff_plan = plan("herdr:freebuff", "freebuff", &session_ref).unwrap();
+        assert_eq!(freebuff_plan.agent, "freebuff");
+        assert_eq!(freebuff_plan.argv, vec!["freebuff", "--continue", chat_id]);
+        assert_eq!(freebuff_plan.argv.len(), 3);
+        assert_eq!(
+            freebuff_plan.dedupe_key,
+            dedupe_key("herdr:freebuff", "freebuff", &session_ref)
+        );
+        assert_eq!(
+            freebuff_plan.dedupe_key,
+            format!("herdr:freebuff\u{0}freebuff\u{0}Id\u{0}{chat_id}")
+        );
+        assert_ne!(
+            freebuff_plan.dedupe_key,
+            plan(
+                "herdr:freebuff",
+                "freebuff",
+                &AgentSessionRef::id("2026-12-15T04-00-00.000Z").unwrap()
+            )
+            .unwrap()
+            .dedupe_key
+        );
+
+        let path = absolute_test_path("freebuff-session");
+        assert!(plan(
+            "herdr:freebuff",
+            "freebuff",
+            &AgentSessionRef::path(&path).unwrap()
+        )
+        .is_none());
+        assert!(plan("custom:freebuff", "freebuff", &session_ref).is_none());
+    }
+
+    #[test]
+    fn freebuff_session_refs_accept_timestamp_ids_and_reject_invalid_values() {
+        let chat_id = "2026-12-15T03-35-05.448Z";
+        let expected = AgentSessionRef::id(chat_id).unwrap();
+        let snapshot = session_ref_from_snapshot(
+            "herdr:freebuff",
+            "freebuff",
+            AgentSessionRefKind::Id,
+            chat_id,
+        )
+        .expect("valid freebuff snapshot session");
+        assert_eq!(snapshot.source, "herdr:freebuff");
+        assert_eq!(snapshot.agent, "freebuff");
+        assert_eq!(snapshot.session_ref, expected);
+
+        let report = session_ref_from_report(
+            "herdr:freebuff",
+            "freebuff",
+            Some(chat_id.into()),
+            Some(absolute_test_path("ignored-freebuff-path")),
+        )
+        .expect("valid freebuff report session");
+        assert_eq!(report, expected);
+
+        let too_long = "x".repeat(MAX_SESSION_ID_LEN + 1);
+        for value in ["", "bad\nid", too_long.as_str()] {
+            assert!(session_ref_from_snapshot(
+                "herdr:freebuff",
+                "freebuff",
+                AgentSessionRefKind::Id,
+                value
+            )
+            .is_none());
+            assert!(session_ref_from_report(
+                "herdr:freebuff",
+                "freebuff",
+                Some(value.to_string()),
+                None
+            )
+            .is_none());
+        }
+        assert!(session_ref_from_snapshot(
+            "herdr:freebuff",
+            "freebuff",
+            AgentSessionRefKind::Path,
+            chat_id
+        )
+        .is_none());
+        assert!(session_ref_from_snapshot(
+            "custom:freebuff",
+            "freebuff",
+            AgentSessionRefKind::Id,
+            chat_id
+        )
+        .is_none());
+        assert!(session_ref_from_report("herdr:freebuff", "freebuff", None, None).is_none());
+        assert!(
+            session_ref_from_report("herdr:freebuff", "claude", Some(chat_id.into()), None)
+                .is_none()
+        );
+        assert!(
+            session_ref_from_report("custom:freebuff", "freebuff", Some(chat_id.into()), None)
+                .is_none()
+        );
     }
 
     #[test]
