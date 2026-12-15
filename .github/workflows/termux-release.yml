@@ -1,0 +1,56 @@
+name: Termux aarch64 release
+
+# On `termux-*` tags, build the aarch64 Android/Termux binary with the reusable
+# Termux aarch64 workflow and publish `herdr` plus its SHA-256 as release assets.
+
+on:
+  push:
+    tags: ["termux-*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: termux-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/termux-aarch64.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: herdr-aarch64-linux-android
+          path: dist
+
+      - name: Verify checksum
+        run: (cd dist && sha256sum -c herdr.sha256)
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/herdr
+            dist/herdr.sha256
+          body: |
+            herdr for Termux / Android (aarch64-linux-android), cross-compiled from
+            ${{ github.sha }}.
+
+            Install without root:
+
+            ```bash
+            curl -fsSL -o "$PREFIX/bin/herdr" \
+              https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/herdr
+            chmod +x "$PREFIX/bin/herdr"
+            herdr --version
+            ```
+
+            Verify the download:
+
+            ```bash
+            sha256sum "$PREFIX/bin/herdr"
+            ```
