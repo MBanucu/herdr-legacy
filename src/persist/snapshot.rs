@@ -1373,6 +1373,56 @@ mod tests {
     }
 
     #[test]
+    fn capture_contract_preserves_native_freebuff_agent_session() {
+        let mut state = state_with_workspaces(&["one"]);
+        let root = state.workspaces[0].tabs[0].root_pane;
+        state.ensure_test_terminals();
+        let terminal_id = state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        let chat_id = "2026-12-15T03-35-05.448Z";
+        let terminal = state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.set_detected_state(
+            Some(crate::detect::Agent::Freebuff),
+            crate::detect::AgentState::Idle,
+        );
+        let mutation = terminal
+            .set_native_freebuff_session(Some(
+                crate::agent_resume::AgentSessionRef::id(chat_id).unwrap(),
+            ))
+            .expect("native Freebuff capture");
+        assert!(mutation.session_ref_changed);
+
+        let snapshot = capture_from_state(&state);
+        let agent_session = snapshot.workspaces[0].tabs[0].panes[&root.raw()]
+            .agent_session
+            .as_ref()
+            .expect("native Freebuff session should be captured");
+        assert_eq!(agent_session.source, "herdr:freebuff");
+        assert_eq!(agent_session.agent, "freebuff");
+        assert_eq!(
+            agent_session.kind,
+            crate::agent_resume::AgentSessionRefKind::Id
+        );
+        assert_eq!(agent_session.value, chat_id);
+
+        let json = serde_json::to_value(&snapshot).expect("serialize snapshot");
+        let serialized =
+            &json["workspaces"][0]["tabs"][0]["panes"][&root.raw().to_string()]["agent_session"];
+        assert_eq!(serialized["source"], "herdr:freebuff");
+        assert_eq!(serialized["agent"], "freebuff");
+        assert_eq!(serialized["kind"], "id");
+        assert_eq!(serialized["value"], chat_id);
+
+        let restored: SessionSnapshot = serde_json::from_value(json).expect("deserialize snapshot");
+        let restored_session = restored.workspaces[0].tabs[0].panes[&root.raw()]
+            .agent_session
+            .as_ref()
+            .expect("round-tripped Freebuff session");
+        assert_eq!(restored_session, agent_session);
+    }
+
+    #[test]
     fn old_unversioned_snapshot_loads_as_version_0() {
         let json = r#"{"workspaces":[],"active":null,"selected":0}"#;
         let snap = parse_snapshot(json).unwrap();
