@@ -1226,6 +1226,101 @@ mod tests {
     }
 
     #[test]
+    fn freebuff_restore_plan_selects_continue_and_suppresses_duplicates() {
+        let chat_id = "2026-12-15T03-35-05.448Z";
+        let session = super::super::snapshot::PaneAgentSessionSnapshot {
+            source: "herdr:freebuff".into(),
+            agent: "freebuff".into(),
+            kind: crate::agent_resume::AgentSessionRefKind::Id,
+            value: chat_id.into(),
+        };
+
+        assert!(restore_plan_for_snapshot(&session, false).is_none());
+        let plan = restore_plan_for_snapshot(&session, true).expect("freebuff restore plan");
+        assert_eq!(plan.agent, "freebuff");
+        assert_eq!(plan.argv, vec!["freebuff", "--continue", chat_id]);
+        assert_eq!(
+            plan.dedupe_key,
+            crate::agent_resume::dedupe_key(
+                "herdr:freebuff",
+                "freebuff",
+                &crate::agent_resume::AgentSessionRef::id(chat_id).unwrap()
+            )
+        );
+
+        let invalid = super::super::snapshot::PaneAgentSessionSnapshot {
+            value: "bad\nid".into(),
+            ..session.clone()
+        };
+        assert!(restore_plan_for_snapshot(&invalid, true).is_none());
+        let path_session = super::super::snapshot::PaneAgentSessionSnapshot {
+            kind: crate::agent_resume::AgentSessionRefKind::Path,
+            ..session.clone()
+        };
+        assert!(restore_plan_for_snapshot(&path_session, true).is_none());
+
+        let mut resumed = HashSet::new();
+        assert!(take_restore_plan_for_snapshot(&session, false, &mut resumed).is_none());
+        assert!(resumed.is_empty());
+        let first = take_restore_plan_for_snapshot(&session, true, &mut resumed)
+            .expect("first restore should get a plan");
+        assert_eq!(first.argv, vec!["freebuff", "--continue", chat_id]);
+        assert!(take_restore_plan_for_snapshot(&session, true, &mut resumed).is_none());
+
+        let preserved = restored_terminal_agent_session(Some(&session), false)
+            .expect("restore should preserve freebuff metadata");
+        assert_eq!(preserved.source, "herdr:freebuff");
+        assert_eq!(preserved.agent, "freebuff");
+        assert_eq!(preserved.session_ref.value, chat_id);
+        assert!(restored_terminal_agent_session(Some(&session), true).is_none());
+    }
+
+    #[test]
+    fn pane_restore_startup_resumes_freebuff_session_and_suppresses_history() {
+        let chat_id = "2026-12-15T03-35-05.448Z";
+        let session = super::super::snapshot::PaneAgentSessionSnapshot {
+            source: "herdr:freebuff".into(),
+            agent: "freebuff".into(),
+            kind: crate::agent_resume::AgentSessionRefKind::Id,
+            value: chat_id.into(),
+        };
+        let history = super::super::snapshot::PaneHistorySnapshot {
+            ansi: "RESTORED_HISTORY\r\n".into(),
+            lines: 1,
+        };
+        let mut resumed = HashSet::new();
+        let mut agent_restore = AgentRestoreState {
+            enabled: true,
+            resumed_sessions: &mut resumed,
+        };
+
+        let first = pane_restore_startup(
+            Some(&session),
+            None,
+            std::path::Path::new("/a"),
+            Some(&history),
+            &mut agent_restore,
+        );
+        assert_eq!(
+            first.restore_plan.expect("freebuff restore plan").argv,
+            vec!["freebuff", "--continue", chat_id]
+        );
+        assert!(first.initial_history_ansi.is_none());
+        assert!(!first.duplicate_agent_session);
+
+        let duplicate = pane_restore_startup(
+            Some(&session),
+            None,
+            std::path::Path::new("/a"),
+            Some(&history),
+            &mut agent_restore,
+        );
+        assert!(duplicate.restore_plan.is_none());
+        assert!(duplicate.initial_history_ansi.is_none());
+        assert!(duplicate.duplicate_agent_session);
+    }
+
+    #[test]
     fn pane_restore_startup_suppresses_history_for_native_agent_resume() {
         let session = super::super::snapshot::PaneAgentSessionSnapshot {
             source: "herdr:pi".into(),
