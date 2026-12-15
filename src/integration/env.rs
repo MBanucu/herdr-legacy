@@ -23,7 +23,7 @@ pub(crate) const GROK_CONFIG_DIR_ENV_VAR: &str = "GROK_CONFIG_DIR";
 /// The grok CLI's own config-home override (documented alongside
 /// `$GROK_HOME/config.toml` and `$GROK_HOME/auth.json`).
 pub(crate) const GROK_HOME_ENV_VAR: &str = "GROK_HOME";
-pub(crate) const FREEBUFF_CONFIG_DIR_ENV_VAR: &str = "FREEBUFF_CONFIG_DIR";
+pub(crate) use crate::freebuff_session::FREEBUFF_CONFIG_DIR_ENV_VAR;
 pub(crate) const HERMES_HOME_ENV_VAR: &str = "HERMES_HOME";
 pub(crate) const OPENCODE_CONFIG_DIR_ENV_VAR: &str = "OPENCODE_CONFIG_DIR";
 
@@ -210,18 +210,15 @@ pub(crate) fn antigravity_cli_dir() -> io::Result<PathBuf> {
 }
 
 pub(crate) fn freebuff_config_dir() -> io::Result<PathBuf> {
-    if let Some(value) =
-        std::env::var_os(FREEBUFF_CONFIG_DIR_ENV_VAR).filter(|value| !value.is_empty())
-    {
-        let path = PathBuf::from(value);
-        if !path.is_absolute() {
-            return Err(io::Error::other(
-                "FREEBUFF_CONFIG_DIR must be an absolute path",
-            ));
-        }
-        return Ok(path);
-    }
-    Ok(home_dir()?.join(".config").join("manicode"))
+    let env_override =
+        std::env::var_os(FREEBUFF_CONFIG_DIR_ENV_VAR).filter(|value| !value.is_empty());
+    let home = home_dir().ok();
+    crate::freebuff_session::resolve_freebuff_config_dir(
+        None,
+        env_override.as_deref(),
+        home.as_deref(),
+    )
+    .map_err(|err| io::Error::other(err.message()))
 }
 
 pub(crate) fn freebuff_agent_dir() -> io::Result<PathBuf> {
