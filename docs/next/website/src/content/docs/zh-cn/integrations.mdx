@@ -351,6 +351,8 @@ Freebuff 启动时会从 `~/.agents` 加载本地智能体模块,因此该上报
 
 在 Herdr 外部运行时该上报器不执行任何操作,本地 socket 不可用时会静默失败。安装或更新集成后请重启 Freebuff 以加载该模块。可用性检查会查找 `PATH` 上的 `freebuff` 命令或 Freebuff 的配置布局（`FREEBUFF_CONFIG_DIR` 必须是绝对路径,否则使用 `~/.config/manicode`）。卸载只移除 Herdr 管理的上报器文件以及空的 `~/.agents/herdr-freebuff` 目录。
 
+Freebuff 的 `idle`、`working` 和 `blocked` 状态来自原生屏幕检测。已验证的 `working` 屏幕包括启动中、实时状态行和连接重试警告；已验证的 `blocked` 屏幕包括向用户提问、仓库信任确认、登录/认证错误和会话接管提示。工具或计划审批、运行中会话过期以及更新/重启对话框尚未分类，因此意外提示可能回退为 `idle`；回复前请检查窗格。Herdr 能识别原生二进制、`node`/`bun` 包装的脚本、已知的 `node_modules/freebuff` 入口，以及 `npx`、`npm exec`、`bunx`、`pnpm dlx`/`exec` 和 `yarn dlx`/`exec` 启动器；如果宿主可见的包装器隐藏了进程，请设置 `HERDR_AGENT=freebuff`。执行 `/new` 或其别名后，Herdr 会清除上一会话，直到新的聊天日志出现，因此在该窗口内停止会恢复普通 shell，而不是重新启动旧聊天的 `--continue`。
+
 ## 自定义状态标签
 
 集成只把生命周期状态作为语义状态上报。例如,上报智能体为 `working` 时,不在生命周期报告中添加展示字段。

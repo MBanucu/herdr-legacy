@@ -349,6 +349,8 @@ Freebuff loads local agent modules from `~/.agents` at startup, so the reporter 
 
 The reporter is a no-op outside Herdr and fails silently if the socket is unavailable. Restart Freebuff after installing or updating the integration so it loads the module. Availability checks for the `freebuff` command on `PATH` or Freebuff's config layout (`FREEBUFF_CONFIG_DIR` when it is an absolute path, otherwise `~/.config/manicode`). Uninstall removes only the Herdr-managed reporter file and its empty `~/.agents/herdr-freebuff` directory.
 
+Freebuff's `idle`, `working`, and `blocked` states come from native screen detection. Verified working screens include startup, the live status line, and the connection-retry warning; verified blocked screens include ask-user questions, repository trust, sign-in or login errors, and session takeover prompts. Tool or plan approvals, mid-run session expiry, and update/restart dialogs are not classified yet, so an unexpected prompt can fall back to `idle`; inspect the pane before responding. Herdr recognizes the native binary, `node`/`bun`-wrapped scripts, known `node_modules/freebuff` entrypoints, and `npx`, `npm exec`, `bunx`, `pnpm dlx`/`exec`, and `yarn dlx`/`exec` launchers; if a host-visible wrapper hides the process, set `HERDR_AGENT=freebuff`. After `/new` or its aliases, Herdr clears the previous session until a new chat log appears, so stopping during that window restores a plain shell instead of resuming the old chat.
+
 ## Custom status labels
 
 Integrations report lifecycle state as semantic state only. For example, report an agent as `working` without adding display fields to the lifecycle report.
