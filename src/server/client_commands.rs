@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn advertised_client_shell_method_shapes_stay_at_the_v1_contract() {
-        let expected: BTreeMap<String, String> = serde_json::from_str(include_str!(concat!(
+        let mut expected: BTreeMap<String, String> = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/endpoint-method-shapes-v1.json"
         )))
@@ -253,6 +253,20 @@ mod tests {
         assert_eq!(
             actual.remove("pane.link.resolve").as_deref(),
             Some("f5e4a3e01453ae7b188f127ce951c12c20e0bebcc17cc364eeb6d1a01fd5bf81")
+        );
+        // Appending a closed IntegrationTarget variant is backwards-compatible
+        // for existing integration.install requests: the target parameter shape
+        // and existing variant serialization are unchanged, older clients never
+        // send the new variant, and older servers reject only requests naming
+        // it. Keep the published fixture digest pinned and freeze the extended
+        // digest separately.
+        assert_eq!(
+            expected.remove("integration.install").as_deref(),
+            Some("913055b838166650fee6713332c1cc436efd4f8fae9a2064d8f9b6616a7a66f8")
+        );
+        assert_eq!(
+            actual.remove("integration.install").as_deref(),
+            Some("3093772d5ea13c87e493cfe4b12f9051b03baa8b8c26e55f7c81dd9a4402eedb")
         );
 
         assert_eq!(

@@ -23,6 +23,7 @@ pub(crate) const GROK_CONFIG_DIR_ENV_VAR: &str = "GROK_CONFIG_DIR";
 /// The grok CLI's own config-home override (documented alongside
 /// `$GROK_HOME/config.toml` and `$GROK_HOME/auth.json`).
 pub(crate) const GROK_HOME_ENV_VAR: &str = "GROK_HOME";
+pub(crate) const FREEBUFF_CONFIG_DIR_ENV_VAR: &str = "FREEBUFF_CONFIG_DIR";
 pub(crate) const HERMES_HOME_ENV_VAR: &str = "HERMES_HOME";
 pub(crate) const OPENCODE_CONFIG_DIR_ENV_VAR: &str = "OPENCODE_CONFIG_DIR";
 
@@ -206,6 +207,31 @@ pub(crate) fn antigravity_cli_dir() -> io::Result<PathBuf> {
     // from ~/.gemini/config; ~/.gemini/antigravity-cli holds runtime data and
     // is never read for hooks.
     config_dir_from_env_or_home(ANTIGRAVITY_CLI_CONFIG_DIR_ENV_VAR, &[".gemini", "config"])
+}
+
+pub(crate) fn freebuff_config_dir() -> io::Result<PathBuf> {
+    if let Some(value) =
+        std::env::var_os(FREEBUFF_CONFIG_DIR_ENV_VAR).filter(|value| !value.is_empty())
+    {
+        let path = PathBuf::from(value);
+        if !path.is_absolute() {
+            return Err(io::Error::other(
+                "FREEBUFF_CONFIG_DIR must be an absolute path",
+            ));
+        }
+        return Ok(path);
+    }
+    Ok(home_dir()?.join(".config").join("manicode"))
+}
+
+pub(crate) fn freebuff_agent_dir() -> io::Result<PathBuf> {
+    Ok(home_dir()?
+        .join(".agents")
+        .join(super::FREEBUFF_AGENT_DIR_NAME))
+}
+
+pub(crate) fn freebuff_agent_state_path() -> io::Result<PathBuf> {
+    Ok(freebuff_agent_dir()?.join(super::FREEBUFF_AGENT_STATE_INSTALL_NAME))
 }
 
 pub(crate) fn grok_dir() -> io::Result<PathBuf> {

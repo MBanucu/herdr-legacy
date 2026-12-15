@@ -25,6 +25,7 @@ pub(crate) fn integration_target_label(
         crate::api::schema::IntegrationTarget::Mastracode => "mastracode",
         crate::api::schema::IntegrationTarget::AntigravityCli => "antigravity-cli",
         crate::api::schema::IntegrationTarget::Grok => "grok",
+        crate::api::schema::IntegrationTarget::Freebuff => "freebuff",
     }
 }
 
@@ -55,6 +56,7 @@ pub(crate) fn integration_target_command_names(
         crate::api::schema::IntegrationTarget::Mastracode => &["mastracode"],
         crate::api::schema::IntegrationTarget::AntigravityCli => &["agy"],
         crate::api::schema::IntegrationTarget::Grok => &["grok"],
+        crate::api::schema::IntegrationTarget::Freebuff => &["freebuff"],
     }
 }
 
@@ -84,6 +86,7 @@ pub(crate) fn integration_target_supported(target: crate::api::schema::Integrati
                 | crate::api::schema::IntegrationTarget::Cursor
                 | crate::api::schema::IntegrationTarget::Mastracode
                 | crate::api::schema::IntegrationTarget::Grok
+                | crate::api::schema::IntegrationTarget::Freebuff
         )
     }
 
@@ -121,6 +124,7 @@ pub(crate) fn integration_target_install_layout_available(
     match target {
         crate::api::schema::IntegrationTarget::Codex => codex_standalone_binary_available(),
         crate::api::schema::IntegrationTarget::Hermes => hermes_install_layout_available(),
+        crate::api::schema::IntegrationTarget::Freebuff => freebuff_install_layout_available(),
         _ => false,
     }
 }
@@ -201,6 +205,23 @@ pub(crate) fn codex_executable_name() -> &'static str {
     }
 }
 
+pub(crate) fn freebuff_install_layout_available() -> bool {
+    let Ok(dir) = freebuff_config_dir() else {
+        return false;
+    };
+    if !dir.is_dir() {
+        return false;
+    }
+    let mut executables = vec![dir.join("freebuff")];
+    if cfg!(windows) {
+        executables.push(dir.join("freebuff.exe"));
+    }
+    executables
+        .into_iter()
+        .any(|path| executable_file_exists(&path))
+        || dir.join("projects").is_dir()
+}
+
 pub(crate) fn hermes_install_layout_available() -> bool {
     #[cfg(windows)]
     {
@@ -267,7 +288,7 @@ fn integration_specs() -> [(
     crate::api::schema::IntegrationTarget,
     io::Result<PathBuf>,
     u32,
-); 17] {
+); 18] {
     [
         (
             crate::api::schema::IntegrationTarget::Pi,
@@ -359,6 +380,11 @@ fn integration_specs() -> [(
             crate::api::schema::IntegrationTarget::Grok,
             grok_dir().map(|dir| dir.join("hooks").join(super::GROK_HOOK_INSTALL_NAME)),
             super::GROK_INTEGRATION_VERSION,
+        ),
+        (
+            crate::api::schema::IntegrationTarget::Freebuff,
+            freebuff_agent_state_path(),
+            super::FREEBUFF_INTEGRATION_VERSION,
         ),
     ]
 }

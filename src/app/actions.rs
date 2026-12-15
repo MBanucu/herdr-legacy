@@ -4087,6 +4087,87 @@ mod tests {
     }
 
     #[test]
+    fn freebuff_reporter_session_refreshes_identity_without_overriding_screen_state() {
+        let mut state = app_with_workspaces(&["active"]);
+        let (pane_id, terminal_id) = first_pane_terminal(&state);
+        state.handle_app_event(AppEvent::AgentProcessDetected {
+            pane_id,
+            agent: Agent::Freebuff,
+            observed_at: Instant::now(),
+        });
+        state.handle_app_event(AppEvent::StateChanged {
+            pane_id,
+            agent: Some(Agent::Freebuff),
+            state: AgentState::Idle,
+            visible_blocker: false,
+            visible_working: false,
+            process_exited: false,
+            observed_at: Instant::now(),
+        });
+
+        let first = crate::agent_resume::AgentSessionRef::id("2026-12-15T03-35-05.448Z").unwrap();
+        state.handle_app_event(AppEvent::AgentSessionReported {
+            pane_id,
+            source: "herdr:freebuff".into(),
+            agent_label: "freebuff".into(),
+            seq: Some(1),
+            session_ref: Some(first.clone()),
+            session_start_source: Some("startup".into()),
+        });
+        let terminal = state.terminals.get(&terminal_id).unwrap();
+        assert_eq!(terminal.state, AgentState::Idle);
+        assert!(terminal.hook_authority.is_none());
+        assert_eq!(
+            terminal.persisted_agent_session.as_ref().map(|session| (
+                session.source.as_str(),
+                session.agent.as_str(),
+                session.session_ref.value.as_str()
+            )),
+            Some(("herdr:freebuff", "freebuff", first.value.as_str()))
+        );
+
+        state.handle_app_event(AppEvent::StateChanged {
+            pane_id,
+            agent: Some(Agent::Freebuff),
+            state: AgentState::Working,
+            visible_blocker: false,
+            visible_working: true,
+            process_exited: false,
+            observed_at: Instant::now(),
+        });
+        let next = crate::agent_resume::AgentSessionRef::id("2026-12-15T04-00-00.000Z").unwrap();
+        state.handle_app_event(AppEvent::AgentSessionReported {
+            pane_id,
+            source: "herdr:freebuff".into(),
+            agent_label: "freebuff".into(),
+            seq: Some(2),
+            session_ref: Some(next.clone()),
+            session_start_source: Some("new".into()),
+        });
+        state.handle_app_event(AppEvent::HookStateReported {
+            pane_id,
+            source: "herdr:freebuff".into(),
+            agent_label: "freebuff".into(),
+            state: AgentState::Blocked,
+            message: Some("blocked".into()),
+            seq: Some(3),
+            session_ref: Some(next.clone()),
+        });
+
+        let terminal = state.terminals.get(&terminal_id).unwrap();
+        assert_eq!(terminal.state, AgentState::Working);
+        assert!(terminal.hook_authority.is_none());
+        assert_eq!(
+            terminal.persisted_agent_session.as_ref().map(|session| (
+                session.source.as_str(),
+                session.agent.as_str(),
+                session.session_ref.value.as_str()
+            )),
+            Some(("herdr:freebuff", "freebuff", next.value.as_str()))
+        );
+    }
+
+    #[test]
     fn hidden_custom_session_ref_only_update_marks_session_dirty_without_visible_update() {
         let mut state = app_with_workspaces(&["active"]);
         let pane_id = *state.workspaces[0].panes.keys().next().unwrap();
