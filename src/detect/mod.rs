@@ -417,6 +417,10 @@ fn normalized_process_name(process: &crate::platform::ForegroundProcess) -> Stri
         return effective.to_string();
     }
 
+    if let Some(wrapped_agent) = glibc_loader_agent_name(process) {
+        return wrapped_agent;
+    }
+
     if let Some(runtime) = process.argv.as_deref().and_then(|argv| argv.first()) {
         let runtime = runtime.trim_matches(|c| matches!(c, '"' | '\''));
         let runtime_name = normalized_agent_lookup_name(path_basename(runtime));
@@ -444,6 +448,85 @@ fn normalized_process_name(process: &crate::platform::ForegroundProcess) -> Stri
     }
 
     effective.to_string()
+}
+
+/// The glibc dynamic loader can be invoked directly as a launcher:
+/// `ld.so --library-path <dir> <program> [args...]` (Termux launches Freebuff
+/// this way so the glibc-linked binary runs on the Android kernel). `/proc`
+/// then reports the loader as argv[0]/comm instead of the program.
+fn is_glibc_dynamic_loader(name: &str) -> bool {
+    let trimmed = name.trim_matches(|c| matches!(c, '"' | '\''));
+    let basename = path_basename(trimmed).to_ascii_lowercase();
+    basename == "ld.so" || (basename.starts_with("ld-linux") && basename.contains(".so"))
+}
+
+fn glibc_loader_option_takes_value(option: &str) -> bool {
+    matches!(
+        option,
+        "--library-path"
+            | "--preload"
+            | "--audit"
+            | "--inhibit-rpath"
+            | "--argv0"
+            | "--glibc-hwcaps-prepend"
+            | "--glibc-hwcaps-mask"
+    )
+}
+
+/// The program token that follows the loader and its options in argv.
+fn glibc_loader_program_token(argv: &[String]) -> Option<&str> {
+    if !argv
+        .first()
+        .is_some_and(|token| is_glibc_dynamic_loader(token))
+    {
+        return None;
+    }
+    let mut index = 1;
+    while let Some(raw_arg) = argv.get(index) {
+        let arg = raw_arg.trim_matches(|c| matches!(c, '"' | '\''));
+        if arg == "--" {
+            return argv.get(index + 1).map(String::as_str);
+        }
+        if !arg.starts_with('-') {
+            return Some(raw_arg.as_str());
+        }
+        if arg.contains('=') {
+            index += 1;
+            continue;
+        }
+        index += if glibc_loader_option_takes_value(arg) {
+            2
+        } else {
+            1
+        };
+    }
+    None
+}
+
+fn glibc_loader_target_agent_name(argv: &[String]) -> Option<String> {
+    let token = glibc_loader_program_token(argv)?;
+    agent_name_from_path_token(token)
+}
+
+fn glibc_loader_agent_name(process: &crate::platform::ForegroundProcess) -> Option<String> {
+    let effective = process.argv0.as_deref().unwrap_or(&process.name);
+    if !is_glibc_dynamic_loader(effective) {
+        return None;
+    }
+    if let Some(argv) = process.argv.as_deref() {
+        return glibc_loader_target_agent_name(argv);
+    }
+    let cmdline = process.cmdline.as_deref()?;
+    let mut tokens = Vec::new();
+    let mut rest = cmdline;
+    while let Some((token, next)) = command_text_token(rest) {
+        let token = token.trim();
+        if !token.is_empty() {
+            tokens.push(token.to_string());
+        }
+        rest = next;
+    }
+    glibc_loader_target_agent_name(&tokens)
 }
 
 fn wrapped_agent_name_from_runtime_argv(runtime: &str, argv: Option<&[String]>) -> Option<String> {
@@ -1397,8 +1480,9 @@ fn native_freebuff_process_candidate(
     if is_generic_runtime_or_shell(basename) {
         return None;
     }
-    (identify_agent(basename) == Some(Agent::Freebuff))
-        .then(|| (agent_label(Agent::Freebuff).to_string(), process.pid))
+    let is_native = identify_agent(basename) == Some(Agent::Freebuff)
+        || glibc_loader_agent_name(process).as_deref() == Some(agent_label(Agent::Freebuff));
+    is_native.then(|| (agent_label(Agent::Freebuff).to_string(), process.pid))
 }
 
 fn process_priority(process: &crate::platform::ForegroundProcess, normalized_name: &str) -> u8 {
@@ -1735,6 +1819,78 @@ mod tests {
             identify_agent_in_job(&job),
             Some((Agent::Freebuff, "freebuff".to_string()))
         );
+    }
+
+    #[test]
+    fn identify_agent_in_job_detects_freebuff_through_glibc_loader() {
+        let loader = "/data/data/com.termux/files/usr/glibc/bin/ld.so";
+        let binary = "/data/data/com.termux/files/home/.config/manicode/freebuff";
+        let job = crate::platform::ForegroundJob {
+            process_group_id: 123,
+            processes: vec![foreground_process(
+                123,
+                "ld.so",
+                &[
+                    loader,
+                    "--library-path",
+                    "/data/data/com.termux/files/usr/glibc/lib",
+                    binary,
+                    "--cwd",
+                    "/data/data/com.termux/files/home/projects",
+                ],
+            )],
+        };
+
+        assert_eq!(
+            identify_agent_process_in_job(&job),
+            Some((Agent::Freebuff, "freebuff".to_string(), 123))
+        );
+
+        let broker = crate::platform::ForegroundJob {
+            process_group_id: 124,
+            processes: vec![foreground_process(
+                124,
+                "ld-linux-aarch64.so.1",
+                &[
+                    "/data/data/com.termux/files/usr/glibc/lib/ld-linux-aarch64.so.1",
+                    "--library-path",
+                    "/data/data/com.termux/files/usr/glibc/lib",
+                    binary,
+                    "--terminal-command-broker",
+                ],
+            )],
+        };
+        assert_eq!(
+            identify_agent_in_job(&broker),
+            Some((Agent::Freebuff, "freebuff".to_string()))
+        );
+
+        let cmdline_only = crate::platform::ForegroundJob {
+            process_group_id: 125,
+            processes: vec![crate::platform::ForegroundProcess {
+                pid: 125,
+                name: "ld.so".to_string(),
+                argv0: None,
+                argv: None,
+                cmdline: Some(format!(
+                    "{loader} --library-path /lib {binary} --continue chat"
+                )),
+            }],
+        };
+        assert_eq!(
+            identify_agent_in_job(&cmdline_only),
+            Some((Agent::Freebuff, "freebuff".to_string()))
+        );
+
+        let unrelated = crate::platform::ForegroundJob {
+            process_group_id: 126,
+            processes: vec![foreground_process(
+                126,
+                "ld.so",
+                &[loader, "--library-path", "/lib", "/usr/bin/env"],
+            )],
+        };
+        assert_eq!(identify_agent_in_job(&unrelated), None);
     }
 
     #[test]
