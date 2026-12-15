@@ -1580,6 +1580,15 @@ impl AppState {
                 })
                 .into_iter()
                 .collect(),
+            AppEvent::NativeFreebuffSessionResolved {
+                pane_id,
+                session_ref,
+            } => self
+                .update_terminal_state(pane_id, |terminal| {
+                    terminal.set_native_freebuff_session(session_ref)
+                })
+                .into_iter()
+                .collect(),
             AppEvent::HookMetadataReported {
                 pane_id,
                 source,
@@ -4109,6 +4118,200 @@ mod tests {
 
         assert!(second_updates.is_empty());
         assert!(state.session_dirty);
+    }
+
+    #[test]
+    fn native_freebuff_session_event_marks_dirty_and_captures_snapshot() {
+        let mut state = app_with_workspaces(&["one"]);
+        let (pane_id, terminal_id) = first_pane_terminal(&state);
+        state.handle_app_event(AppEvent::AgentProcessDetected {
+            pane_id,
+            agent: Agent::Freebuff,
+            observed_at: Instant::now(),
+        });
+        state.handle_app_event(AppEvent::StateChanged {
+            pane_id,
+            agent: Some(Agent::Freebuff),
+            state: AgentState::Idle,
+            visible_blocker: false,
+            visible_working: false,
+            process_exited: false,
+            observed_at: Instant::now(),
+        });
+        state.session_dirty = false;
+
+        let chat = crate::agent_resume::AgentSessionRef::id("2026-12-15T03-35-05.448Z").unwrap();
+        let _ = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(chat.clone()),
+        });
+
+        assert!(state.session_dirty);
+        let terminal = &state.terminals[&terminal_id];
+        assert!(terminal.hook_authority.is_none());
+        assert_eq!(terminal.state, AgentState::Idle);
+        assert_eq!(
+            terminal.persisted_agent_session.as_ref().map(|session| (
+                session.source.as_str(),
+                session.agent.as_str(),
+                session.session_ref.kind,
+                session.session_ref.value.as_str()
+            )),
+            Some((
+                "herdr:freebuff",
+                "freebuff",
+                crate::agent_resume::AgentSessionRefKind::Id,
+                chat.value.as_str()
+            ))
+        );
+
+        let snapshot = crate::persist::capture(
+            &state.workspaces,
+            &state.terminals,
+            &crate::terminal::TerminalRuntimeRegistry::new(),
+            state.active,
+            state.selected,
+        );
+        let captured = snapshot.workspaces[0].tabs[0].panes[&pane_id.raw()]
+            .agent_session
+            .as_ref()
+            .expect("native Freebuff session should be captured");
+        assert_eq!(captured.source, "herdr:freebuff");
+        assert_eq!(captured.agent, "freebuff");
+        assert_eq!(captured.kind, crate::agent_resume::AgentSessionRefKind::Id);
+        assert_eq!(captured.value, chat.value);
+
+        state.session_dirty = false;
+        let same_chat = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(chat),
+        });
+        assert!(same_chat.is_empty());
+        assert!(!state.session_dirty);
+
+        state.session_dirty = false;
+        let next_chat =
+            crate::agent_resume::AgentSessionRef::id("2026-12-15T04-00-00.000Z").unwrap();
+        let _ = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(next_chat.clone()),
+        });
+        assert!(state.session_dirty);
+        assert_eq!(
+            state.terminals[&terminal_id]
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some(next_chat.value.as_str())
+        );
+
+        state.session_dirty = false;
+        let cleared = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: None,
+        });
+        assert!(cleared.is_empty());
+        assert!(state.session_dirty);
+        assert!(state.terminals[&terminal_id]
+            .persisted_agent_session
+            .is_none());
+
+        state.session_dirty = false;
+        let repeated_clear = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: None,
+        });
+        assert!(repeated_clear.is_empty());
+        assert!(!state.session_dirty);
+    }
+
+    #[test]
+    fn native_freebuff_session_event_clears_on_process_exit_and_replacement() {
+        let mut state = app_with_workspaces(&["one"]);
+        let (pane_id, terminal_id) = first_pane_terminal(&state);
+        state.handle_app_event(AppEvent::AgentProcessDetected {
+            pane_id,
+            agent: Agent::Freebuff,
+            observed_at: Instant::now(),
+        });
+        state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(crate::agent_resume::AgentSessionRef::id("chat-1").unwrap()),
+        });
+        assert!(state.terminals[&terminal_id]
+            .persisted_agent_session
+            .is_some());
+
+        let detection_miss_at = Instant::now();
+        state.handle_app_event(AppEvent::StateChanged {
+            pane_id,
+            agent: None,
+            state: AgentState::Unknown,
+            visible_blocker: false,
+            visible_working: false,
+            process_exited: false,
+            observed_at: detection_miss_at,
+        });
+        assert!(
+            state.terminals[&terminal_id]
+                .persisted_agent_session
+                .is_some(),
+            "detection uncertainty without a process exit must not clear the session"
+        );
+
+        state.session_dirty = false;
+        state.handle_app_event(AppEvent::StateChanged {
+            pane_id,
+            agent: Some(Agent::Freebuff),
+            state: AgentState::Idle,
+            visible_blocker: false,
+            visible_working: false,
+            process_exited: true,
+            observed_at: detection_miss_at + std::time::Duration::from_millis(1),
+        });
+        assert!(state.terminals[&terminal_id]
+            .persisted_agent_session
+            .is_none());
+        assert!(state.session_dirty);
+
+        state.handle_app_event(AppEvent::AgentProcessDetected {
+            pane_id,
+            agent: Agent::Freebuff,
+            observed_at: detection_miss_at + std::time::Duration::from_millis(2),
+        });
+        state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(crate::agent_resume::AgentSessionRef::id("chat-2").unwrap()),
+        });
+        assert_eq!(
+            state.terminals[&terminal_id]
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some("chat-2")
+        );
+
+        state.session_dirty = false;
+        state.handle_app_event(AppEvent::AgentProcessDetected {
+            pane_id,
+            agent: Agent::Pi,
+            observed_at: detection_miss_at + std::time::Duration::from_millis(3),
+        });
+        assert!(state.terminals[&terminal_id]
+            .persisted_agent_session
+            .is_none());
+        assert!(state.session_dirty);
+
+        state.session_dirty = false;
+        let late = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(crate::agent_resume::AgentSessionRef::id("late-chat").unwrap()),
+        });
+        assert!(late.is_empty());
+        assert!(state.terminals[&terminal_id]
+            .persisted_agent_session
+            .is_none());
+        assert!(!state.session_dirty);
     }
 
     #[test]
