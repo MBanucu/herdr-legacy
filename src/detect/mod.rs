@@ -274,6 +274,15 @@ pub fn identify_agent_process_in_job(
     {
         let candidate = normalized_process_name(process);
         if let Some(agent) = identify_agent(&candidate) {
+            if agent == Agent::Freebuff {
+                if let Some((name, pid)) = job
+                    .processes
+                    .iter()
+                    .find_map(native_freebuff_process_candidate)
+                {
+                    return Some((Agent::Freebuff, name, pid));
+                }
+            }
             if agent != Agent::Letta || is_interactive_letta_process(process) {
                 return Some((agent, candidate, process.pid));
             }
@@ -408,8 +417,10 @@ fn normalized_process_name(process: &crate::platform::ForegroundProcess) -> Stri
     }
 
     if let Some(runtime) = process.argv.as_deref().and_then(|argv| argv.first()) {
+        let runtime = runtime.trim_matches(|c| matches!(c, '"' | '\''));
         let runtime_name = normalized_agent_lookup_name(path_basename(runtime));
-        if matches!(runtime_name.as_str(), "node" | "bun") {
+        if matches!(runtime_name.as_str(), "node" | "bun") || package_runner_kind(runtime).is_some()
+        {
             if let Some(wrapped_agent) =
                 wrapped_agent_name_from_runtime_argv(runtime, process.argv.as_deref())
             {
@@ -423,8 +434,10 @@ fn normalized_process_name(process: &crate::platform::ForegroundProcess) -> Stri
         }
     }
 
+    let cmdline = process.cmdline.as_deref().unwrap_or_default();
     if let Some(wrapped_agent) = argv0_agent_name(process.argv.as_deref())
-        .or_else(|| cmdline_argv0_agent_name(process.cmdline.as_deref().unwrap_or_default()))
+        .or_else(|| cmdline_argv0_agent_name(cmdline))
+        .or_else(|| cmdline_agent_name(cmdline))
     {
         return wrapped_agent;
     }
@@ -434,12 +447,19 @@ fn normalized_process_name(process: &crate::platform::ForegroundProcess) -> Stri
 
 fn wrapped_agent_name_from_runtime_argv(runtime: &str, argv: Option<&[String]>) -> Option<String> {
     let argv = argv?;
+    let runtime = runtime.trim_matches(|c| matches!(c, '"' | '\''));
+    if package_runner_kind(runtime).is_some()
+        || argv
+            .first()
+            .is_some_and(|first| package_runner_kind(first).is_some())
+    {
+        return package_runner_agent_name(argv);
+    }
     let runtime_name = normalized_agent_lookup_name(path_basename(runtime));
 
     match runtime_name.as_str() {
-        "node" => cursor_agent_name_from_bundled_node_argv(argv)
-            .or_else(|| script_arg_agent_name(argv, &["-e", "--eval", "-p", "--print"], &[])),
-        "bun" => script_arg_agent_name(argv, &["-e", "--eval", "-p", "--print"], &[]),
+        "node" => node_runtime_agent_name(argv),
+        "bun" => bun_runtime_agent_name(argv),
         name if is_python_runtime(name) => hermes_installer_agent_name(argv)
             .or_else(|| script_arg_agent_name(argv, &["-c"], &["-m"])),
         "sh" | "bash" | "zsh" | "fish" => script_arg_agent_name(argv, &["-c"], &[]),
@@ -448,6 +468,357 @@ fn wrapped_agent_name_from_runtime_argv(runtime: &str, argv: Option<&[String]>) 
         "tmux" => None,
         _ => None,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PackageRunner {
+    Npx,
+    Npm,
+    Bunx,
+    Pnpm,
+    Yarn,
+}
+
+fn command_basename_lower(token: &str) -> String {
+    let trimmed = token.trim_matches(|c| matches!(c, '"' | '\''));
+    let name = path_basename(trimmed).to_lowercase();
+    for suffix in [".exe", ".cmd", ".bat", ".ps1", ".cjs", ".mjs", ".js"] {
+        if let Some(stripped) = name.strip_suffix(suffix) {
+            return stripped.to_string();
+        }
+    }
+    name
+}
+
+fn package_runner_kind(token: &str) -> Option<PackageRunner> {
+    let name = command_basename_lower(token);
+    match name.as_str() {
+        "npx" | "npx-cli" => Some(PackageRunner::Npx),
+        "npm" | "npm-cli" => Some(PackageRunner::Npm),
+        "bunx" => Some(PackageRunner::Bunx),
+        "pnpm" | "pnpm-cli" => Some(PackageRunner::Pnpm),
+        "yarn" | "yarnpkg" | "yarn-cli" => Some(PackageRunner::Yarn),
+        _ => None,
+    }
+}
+
+fn package_runner_agent_name(argv: &[String]) -> Option<String> {
+    let first = argv.first()?;
+    let kind = package_runner_kind(first)?;
+    package_runner_agent_name_for_kind(kind, &argv[1..])
+}
+
+fn package_runner_agent_name_for_kind(kind: PackageRunner, args: &[String]) -> Option<String> {
+    match kind {
+        PackageRunner::Npx => npx_launcher_agent_name(args),
+        PackageRunner::Npm => npm_runner_agent_name(args),
+        PackageRunner::Bunx => bunx_launcher_agent_name(args),
+        PackageRunner::Pnpm => pnpm_runner_agent_name(args),
+        PackageRunner::Yarn => yarn_runner_agent_name(args),
+    }
+}
+
+fn npx_launcher_agent_name(args: &[String]) -> Option<String> {
+    launcher_command_agent_name(
+        args,
+        &[
+            "-p",
+            "--package",
+            "--node-options",
+            "--prefix",
+            "--userconfig",
+            "--globalconfig",
+            "--cache",
+            "--registry",
+            "--loglevel",
+            "--workspace",
+            "-w",
+            "--location",
+            "--script-shell",
+            "--shell",
+        ],
+        &["-e", "--eval", "--print", "-c", "--call"],
+    )
+}
+
+fn npm_runner_agent_name(args: &[String]) -> Option<String> {
+    let mut index = 0;
+    while let Some(raw_arg) = args.get(index) {
+        let arg = raw_arg.trim_matches(|c| matches!(c, '"' | '\''));
+        if arg == "--" {
+            let rest = &args[index + 1..];
+            let next = rest.first()?.trim_matches(|c| matches!(c, '"' | '\''));
+            if next.eq_ignore_ascii_case("exec") || next.eq_ignore_ascii_case("x") {
+                return npx_launcher_agent_name(&rest[1..]);
+            }
+            return None;
+        }
+        if arg.starts_with('-') {
+            index += if npm_global_option_takes_value(arg) {
+                2
+            } else {
+                1
+            };
+            continue;
+        }
+        if arg.eq_ignore_ascii_case("exec") || arg.eq_ignore_ascii_case("x") {
+            return npx_launcher_agent_name(&args[index + 1..]);
+        }
+        return None;
+    }
+    None
+}
+
+fn npm_global_option_takes_value(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--prefix"
+            | "--userconfig"
+            | "--globalconfig"
+            | "--cache"
+            | "--registry"
+            | "--loglevel"
+            | "--workspace"
+            | "-w"
+            | "--location"
+            | "--tag"
+            | "--otp"
+            | "--auth-type"
+            | "--script-shell"
+            | "--shell"
+    )
+}
+
+fn bunx_launcher_agent_name(args: &[String]) -> Option<String> {
+    launcher_command_agent_name(
+        args,
+        &[
+            "-p",
+            "--package",
+            "--cwd",
+            "--env-file",
+            "--preload",
+            "-r",
+            "--require",
+            "--config",
+        ],
+        &["-e", "--eval", "--print"],
+    )
+}
+
+fn bun_runtime_agent_name(argv: &[String]) -> Option<String> {
+    let mut index = 1;
+    while let Some(raw_arg) = argv.get(index) {
+        let arg = raw_arg.trim_matches(|c| matches!(c, '"' | '\''));
+        if arg == "--" {
+            return script_or_launcher_at(argv, index + 1);
+        }
+        if flag_matches(arg, &["-e", "--eval", "-p", "--print"]) {
+            return None;
+        }
+        if arg.starts_with('-') {
+            index += if option_takes_value(arg) { 2 } else { 1 };
+            continue;
+        }
+        if arg.eq_ignore_ascii_case("x") {
+            return bunx_launcher_agent_name(&argv[index + 1..]);
+        }
+        return script_or_launcher_at(argv, index);
+    }
+    None
+}
+
+fn pnpm_runner_agent_name(args: &[String]) -> Option<String> {
+    let mut index = 0;
+    while let Some(raw_arg) = args.get(index) {
+        let arg = raw_arg.trim_matches(|c| matches!(c, '"' | '\''));
+        if arg == "--" {
+            let rest = &args[index + 1..];
+            let next = rest.first()?.trim_matches(|c| matches!(c, '"' | '\''));
+            if is_pnpm_exec_subcommand(next) {
+                return pnpm_subcommand_agent_name(&rest[1..]);
+            }
+            return None;
+        }
+        if arg.starts_with('-') {
+            index += if pnpm_global_option_takes_value(arg) {
+                2
+            } else {
+                1
+            };
+            continue;
+        }
+        if is_pnpm_exec_subcommand(arg) {
+            return pnpm_subcommand_agent_name(&args[index + 1..]);
+        }
+        return None;
+    }
+    None
+}
+
+fn is_pnpm_exec_subcommand(arg: &str) -> bool {
+    arg.eq_ignore_ascii_case("dlx") || arg.eq_ignore_ascii_case("exec")
+}
+
+fn pnpm_global_option_takes_value(arg: &str) -> bool {
+    matches!(
+        arg,
+        "-C" | "--dir"
+            | "--filter"
+            | "-F"
+            | "--config"
+            | "--registry"
+            | "--store-dir"
+            | "--state-dir"
+            | "--cache-dir"
+            | "--virtual-store-dir"
+            | "--modules-dir"
+            | "--lockfile-dir"
+            | "--reporter"
+            | "--loglevel"
+            | "--package-import-method"
+    )
+}
+
+fn pnpm_subcommand_agent_name(args: &[String]) -> Option<String> {
+    launcher_command_agent_name(
+        args,
+        &[
+            "-p",
+            "--package",
+            "-C",
+            "--dir",
+            "--filter",
+            "-F",
+            "--registry",
+            "--loglevel",
+            "--reporter",
+        ],
+        &["-e", "--eval", "--print", "-c", "--call"],
+    )
+}
+
+fn yarn_runner_agent_name(args: &[String]) -> Option<String> {
+    let mut index = 0;
+    while let Some(raw_arg) = args.get(index) {
+        let arg = raw_arg.trim_matches(|c| matches!(c, '"' | '\''));
+        if arg == "--" {
+            let rest = &args[index + 1..];
+            let next = rest.first()?.trim_matches(|c| matches!(c, '"' | '\''));
+            if is_yarn_exec_subcommand(next) {
+                return yarn_subcommand_agent_name(&rest[1..]);
+            }
+            return None;
+        }
+        if arg.starts_with('-') {
+            index += if yarn_global_option_takes_value(arg) {
+                2
+            } else {
+                1
+            };
+            continue;
+        }
+        if is_yarn_exec_subcommand(arg) {
+            return yarn_subcommand_agent_name(&args[index + 1..]);
+        }
+        return None;
+    }
+    None
+}
+
+fn is_yarn_exec_subcommand(arg: &str) -> bool {
+    arg.eq_ignore_ascii_case("dlx") || arg.eq_ignore_ascii_case("exec")
+}
+
+fn yarn_global_option_takes_value(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--cwd"
+            | "--cache-folder"
+            | "--preferred-cache-folder"
+            | "--registry"
+            | "--network-timeout"
+            | "--network-concurrency"
+            | "--mutex"
+    )
+}
+
+fn yarn_subcommand_agent_name(args: &[String]) -> Option<String> {
+    launcher_command_agent_name(
+        args,
+        &[
+            "-p",
+            "--package",
+            "--cwd",
+            "--cache-folder",
+            "--registry",
+            "--network-timeout",
+        ],
+        &["-e", "--eval", "--print", "-c", "--call"],
+    )
+}
+
+fn launcher_command_agent_name(
+    args: &[String],
+    value_options: &[&str],
+    reject_options: &[&str],
+) -> Option<String> {
+    let mut index = 0;
+    while let Some(raw_arg) = args.get(index) {
+        let arg = raw_arg.trim_matches(|c| matches!(c, '"' | '\''));
+        if arg == "--" {
+            return command_sequence_agent_name(&args[index + 1..]);
+        }
+        if flag_matches(arg, reject_options) {
+            return None;
+        }
+        if arg.starts_with('-') {
+            index += if value_options.contains(&arg) { 2 } else { 1 };
+            continue;
+        }
+        return command_sequence_agent_name(&args[index..]);
+    }
+    None
+}
+
+fn command_sequence_agent_name(argv: &[String]) -> Option<String> {
+    let first = argv.first()?;
+    if let Some(agent) = launcher_target_agent_name(first) {
+        return Some(agent);
+    }
+    wrapped_agent_name_from_runtime_argv(first, Some(argv))
+}
+
+fn launcher_target_agent_name(token: &str) -> Option<String> {
+    let trimmed = token.trim_matches(|c| matches!(c, '"' | '\''));
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    if !trimmed.starts_with('@') && !trimmed.contains(['/', '\\']) {
+        let package_name = match trimmed.rsplit_once('@') {
+            Some((name, version)) if !name.is_empty() && !version.is_empty() => name,
+            Some(_) => return None,
+            None => trimmed,
+        };
+        let agent = parse_agent_label(package_name)?;
+        return Some(agent_label(agent).to_string());
+    }
+    if trimmed.starts_with('@') && !trimmed.to_lowercase().contains("node_modules") {
+        return None;
+    }
+    agent_name_from_path_token(trimmed)
+}
+
+fn script_or_launcher_at(argv: &[String], index: usize) -> Option<String> {
+    let tokens = argv.get(index..)?;
+    let token = tokens.first()?;
+    agent_name_from_path_token(token).or_else(|| package_runner_agent_name(tokens))
+}
+
+fn node_runtime_agent_name(argv: &[String]) -> Option<String> {
+    cursor_agent_name_from_bundled_node_argv(argv).or_else(|| {
+        script_arg_agent_name_with_launchers(argv, &["-e", "--eval", "-p", "--print"], &[])
+    })
 }
 
 fn hermes_installer_agent_name(argv: &[String]) -> Option<String> {
@@ -572,46 +943,53 @@ fn windows_cmd_arg_agent_name(argv: &[String]) -> Option<String> {
 }
 
 fn powershell_arg_agent_name(argv: &[String]) -> Option<String> {
-    let mut args = argv.iter().skip(1);
-    while let Some(arg) = args.next() {
-        let flag = arg.trim_matches('"').to_lowercase();
+    let mut index = 1;
+    while let Some(raw_arg) = argv.get(index) {
+        let flag = raw_arg.trim_matches('"').to_lowercase();
         match flag.as_str() {
             "-file" | "-f" | "/file" => {
-                return args
-                    .next()
-                    .and_then(|path| agent_name_from_path_token(path));
+                let rest = argv.get(index + 1..)?;
+                let path = rest.first()?;
+                let mut command_argv = Vec::with_capacity(rest.len());
+                command_argv.push(path.clone());
+                command_argv.extend(rest[1..].iter().cloned());
+                return command_sequence_agent_name(&command_argv);
             }
             "-command" | "-c" | "/command" | "/c" => {
-                return args
-                    .next()
+                return argv
+                    .get(index + 1)
                     .and_then(|command| command_text_agent_name(command));
             }
             "-encodedcommand" | "-enc" | "/encodedcommand" | "/enc" => return None,
             "-configurationname" | "-executionpolicy" | "-outputformat" | "-psconsolefile"
-            | "-version" | "-windowstyle" | "-workingdirectory" => {
-                let _ = args.next();
+            | "-version" | "-windowstyle" | "-workingdirectory" | "-inputformat" => {
+                index += 2;
+                continue;
             }
-            _ if flag.starts_with('-') || flag.starts_with('/') => {}
-            _ => return agent_name_from_path_token(arg),
+            _ if flag.starts_with('-') || flag.starts_with('/') => {
+                index += 1;
+                continue;
+            }
+            _ => return command_sequence_agent_name(&argv[index..]),
         }
     }
     None
 }
 
 fn command_text_agent_name(command: &str) -> Option<String> {
+    let mut tokens = Vec::new();
     let mut rest = command;
     while let Some((token, next)) = command_text_token(rest) {
         let token = token.trim();
-        if token.eq_ignore_ascii_case("&")
-            || token.eq_ignore_ascii_case(".")
-            || token.eq_ignore_ascii_case("call")
-        {
-            rest = next;
-            continue;
+        if !token.is_empty() {
+            tokens.push(token.to_string());
         }
-        return agent_name_from_path_token(token);
+        rest = next;
     }
-    None
+    let start = tokens
+        .iter()
+        .position(|token| !matches!(token.to_ascii_lowercase().as_str(), "&" | "." | "call"))?;
+    command_sequence_agent_name(&tokens[start..])
 }
 
 fn command_text_token(input: &str) -> Option<(&str, &str)> {
@@ -635,12 +1013,32 @@ fn script_arg_agent_name(
     eval_flags: &[&str],
     module_flags: &[&str],
 ) -> Option<String> {
-    let mut args = argv.iter().skip(1);
-    while let Some(arg) = args.next() {
+    script_arg_agent_name_inner(argv, eval_flags, module_flags, false)
+}
+
+fn script_arg_agent_name_with_launchers(
+    argv: &[String],
+    eval_flags: &[&str],
+    module_flags: &[&str],
+) -> Option<String> {
+    script_arg_agent_name_inner(argv, eval_flags, module_flags, true)
+}
+
+fn script_arg_agent_name_inner(
+    argv: &[String],
+    eval_flags: &[&str],
+    module_flags: &[&str],
+    allow_launchers: bool,
+) -> Option<String> {
+    let mut index = 1;
+    while let Some(arg) = argv.get(index) {
         if arg == "--" {
-            return args
-                .next()
-                .and_then(|token| agent_name_from_path_token(token));
+            return if allow_launchers {
+                script_or_launcher_at(argv, index + 1)
+            } else {
+                argv.get(index + 1)
+                    .and_then(|token| agent_name_from_path_token(token))
+            };
         }
 
         if flag_matches(arg, eval_flags) || flag_matches(arg, module_flags) {
@@ -648,13 +1046,15 @@ fn script_arg_agent_name(
         }
 
         if arg.starts_with('-') {
-            if option_takes_value(arg) {
-                let _ = args.next();
-            }
+            index += if option_takes_value(arg) { 2 } else { 1 };
             continue;
         }
 
-        return agent_name_from_path_token(arg);
+        return if allow_launchers {
+            script_or_launcher_at(argv, index)
+        } else {
+            agent_name_from_path_token(arg)
+        };
     }
 
     None
@@ -688,6 +1088,46 @@ fn option_takes_value(arg: &str) -> bool {
             | "--import"
             | "--experimental-loader"
             | "--inspect-port"
+            | "--env-file"
+            | "--env-file-if-exists"
+            | "--conditions"
+            | "--input-type"
+            | "--title"
+            | "--icu-data-dir"
+            | "--openssl-config"
+            | "--redirect-warnings"
+            | "--diagnostic-dir"
+            | "--report-dir"
+            | "--report-filename"
+            | "--report-signal"
+            | "--watch-path"
+            | "--disable-warning"
+            | "--test-name-pattern"
+            | "--test-reporter"
+            | "--test-reporter-destination"
+            | "--max-old-space-size"
+            | "--max-semi-space-size"
+            | "--stack-size"
+            | "--cpu-prof-dir"
+            | "--heap-prof-dir"
+            | "--cwd"
+            | "--preload"
+            | "--config"
+            | "--define"
+            | "--external"
+            | "--target"
+            | "--banner"
+            | "--footer"
+            | "--outdir"
+            | "--outfile"
+            | "--format"
+            | "--sourcemap"
+            | "--jsx-import-source"
+            | "--jsx-factory"
+            | "--jsx-fragment"
+            | "--main-fields"
+            | "--public-path"
+            | "--port"
             | "-W"
             | "-X"
             | "-S"
@@ -704,9 +1144,25 @@ fn cmdline_argv0_agent_name(cmdline: &str) -> Option<String> {
     agent_name_from_path_token(cmdline.split_whitespace().next()?)
 }
 
+fn cmdline_agent_name(cmdline: &str) -> Option<String> {
+    let mut tokens = Vec::new();
+    let mut rest = cmdline;
+    while let Some((token, next)) = command_text_token(rest) {
+        let token = token.trim();
+        if !token.is_empty() {
+            tokens.push(token.to_string());
+        }
+        rest = next;
+    }
+    command_sequence_agent_name(&tokens)
+}
+
 fn agent_name_from_path_token(token: &str) -> Option<String> {
     let trimmed = token.trim_matches(|c| matches!(c, '"' | '\''));
     if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    if trimmed.starts_with('@') && !trimmed.to_lowercase().contains("node_modules") {
         return None;
     }
 
@@ -760,6 +1216,15 @@ fn agent_name_from_known_package_path(path: &str) -> Option<String> {
         "main.mjs",
     ]) {
         return Some(agent_label(Agent::Kimi).to_string());
+    }
+    if ends_with(&["node_modules", "freebuff", "index.js"])
+        || ends_with(&["node_modules", "freebuff", "launcher.js"])
+        || ends_with(&["node_modules", "freebuff", "dist", "index.js"])
+        || ends_with(&["node_modules", "freebuff", "dist", "cli.js"])
+        || ends_with(&["node_modules", "freebuff", "bundle", "index.js"])
+        || ends_with(&["node_modules", "freebuff", "bin", "freebuff.js"])
+    {
+        return Some(agent_label(Agent::Freebuff).to_string());
     }
 
     let components: Vec<String> = raw_components
@@ -923,7 +1388,24 @@ fn path_basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+fn native_freebuff_process_candidate(
+    process: &crate::platform::ForegroundProcess,
+) -> Option<(String, u32)> {
+    let effective = process.argv0.as_deref().unwrap_or(&process.name);
+    let basename = path_basename(effective.trim_matches(|c| matches!(c, '"' | '\'')));
+    if is_generic_runtime_or_shell(basename) {
+        return None;
+    }
+    (identify_agent(basename) == Some(Agent::Freebuff))
+        .then(|| (agent_label(Agent::Freebuff).to_string(), process.pid))
+}
+
 fn process_priority(process: &crate::platform::ForegroundProcess, normalized_name: &str) -> u8 {
+    if native_freebuff_process_candidate(process).is_some()
+        && identify_agent(normalized_name) == Some(Agent::Freebuff)
+    {
+        return 4;
+    }
     let lower_name = normalized_name.to_lowercase();
     if lower_name != process.name.to_lowercase() {
         return 3;
@@ -935,7 +1417,11 @@ fn process_priority(process: &crate::platform::ForegroundProcess, normalized_nam
 }
 
 fn is_generic_runtime_or_shell(name: &str) -> bool {
-    let name = normalized_agent_lookup_name(path_basename(name));
+    if package_runner_kind(name).is_some() {
+        return true;
+    }
+    let trimmed = name.trim_matches(|c| matches!(c, '"' | '\''));
+    let name = normalized_agent_lookup_name(path_basename(trimmed));
     is_python_runtime(&name)
         || matches!(
             name.as_str(),
@@ -980,6 +1466,13 @@ mod tests {
             argv0: None,
             argv: Some(argv.iter().map(|arg| (*arg).to_string()).collect()),
             cmdline: Some(argv.join(" ")),
+        }
+    }
+
+    fn foreground_job_with_argv(name: &str, argv: &[&str]) -> crate::platform::ForegroundJob {
+        crate::platform::ForegroundJob {
+            process_group_id: 123,
+            processes: vec![foreground_process(123, name, argv)],
         }
     }
 
@@ -1239,6 +1732,496 @@ mod tests {
         assert_eq!(
             identify_agent_in_job(&job),
             Some((Agent::Freebuff, "freebuff".to_string()))
+        );
+    }
+
+    #[test]
+    fn identify_agent_in_job_detects_freebuff_package_entrypoints() {
+        for (name, argv) in [
+            (
+                "node",
+                vec!["node", "/home/user/.npm/lib/node_modules/freebuff/index.js"],
+            ),
+            (
+                "node.exe",
+                vec![
+                    "node.exe",
+                    r"C:\Users\user\AppData\Roaming\npm\node_modules\freebuff\index.js",
+                ],
+            ),
+            (
+                "node",
+                vec![
+                    "node",
+                    "/home/user/project/node_modules/freebuff/launcher.js",
+                ],
+            ),
+            (
+                "MainThread",
+                vec!["node", "/home/user/project/node_modules/freebuff/index.js"],
+            ),
+            (
+                "node",
+                vec!["node", "/home/user/project/NODE_MODULES/FreeBuff/INDEX.JS"],
+            ),
+            (
+                "node",
+                vec![
+                    "node",
+                    "/home/user/project/node_modules/freebuff/dist/index.js",
+                ],
+            ),
+            (
+                "node",
+                vec![
+                    "node",
+                    "/home/user/project/node_modules/freebuff/bundle/index.js",
+                ],
+            ),
+            (
+                "node",
+                vec![
+                    "node",
+                    "\"/home/user/My Project/node_modules/freebuff/index.js\"",
+                ],
+            ),
+        ] {
+            let job = foreground_job_with_argv(name, &argv);
+            assert_eq!(
+                identify_agent_in_job(&job),
+                Some((Agent::Freebuff, "freebuff".to_string())),
+                "name={name} argv={argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn identify_agent_in_job_ignores_unrelated_freebuff_package_paths() {
+        for script in [
+            r"C:\workspace\node_modules\freebuff-helper\index.js",
+            r"C:\workspace\node_modules\not-freebuff\index.js",
+            r"C:\workspace\node_modules\@evil\freebuff\index.js",
+            r"C:\workspace\node_modules\freebuff\scripts\build.js",
+            r"C:\workspace\node_modules\freebuff\setup.js",
+            r"C:\workspace\node_modules\freebuff\http.js",
+            r"C:\workspace\node_modules\freebuff\index.js.bak",
+            r"C:\workspace\node_modules\freebuff\index.js\other.js",
+            r"C:\workspace\freebuff\index.js",
+            "/tmp/freebuff/index.js",
+        ] {
+            let job = foreground_job_with_argv("node.exe", &["node.exe", script]);
+            assert_eq!(identify_agent_in_job(&job), None, "script={script}");
+        }
+    }
+
+    #[test]
+    fn identify_agent_in_job_detects_freebuff_through_package_launchers() {
+        let cases: Vec<(&str, Vec<&str>)> = vec![
+            ("npx", vec!["npx", "freebuff"]),
+            ("npx", vec!["npx", "--yes", "freebuff"]),
+            ("npx", vec!["npx", "-y", "--", "freebuff"]),
+            ("npx", vec!["npx", "--package", "freebuff", "freebuff"]),
+            ("npx", vec!["npx", "--package=freebuff", "--", "freebuff"]),
+            ("npx", vec!["npx", "-p", "freebuff", "--", "freebuff"]),
+            ("npx", vec!["npx", "--silent", "freebuff@latest"]),
+            ("MainThread", vec!["npx", "freebuff"]),
+            (
+                "node",
+                vec![
+                    "node",
+                    "/usr/lib/node_modules/npm/bin/npx-cli.js",
+                    "freebuff",
+                ],
+            ),
+            (
+                "node.exe",
+                vec![
+                    "node.exe",
+                    r"C:\Program Files\nodejs\node_modules\npm\bin\npx-cli.js",
+                    "--yes",
+                    "freebuff",
+                ],
+            ),
+            ("npm", vec!["npm", "exec", "--", "freebuff"]),
+            (
+                "npm",
+                vec!["npm", "--silent", "exec", "--yes", "--", "freebuff"],
+            ),
+            (
+                "npm",
+                vec!["npm", "exec", "--package=freebuff", "--", "freebuff"],
+            ),
+            ("npm", vec!["npm", "x", "--", "freebuff"]),
+            (
+                "node",
+                vec![
+                    "node",
+                    "/usr/lib/node_modules/npm/bin/npm-cli.js",
+                    "exec",
+                    "--",
+                    "freebuff",
+                ],
+            ),
+            (
+                "node.exe",
+                vec![
+                    "node.exe",
+                    r"C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js",
+                    "exec",
+                    "--",
+                    "freebuff",
+                ],
+            ),
+            ("bunx", vec!["bunx", "freebuff"]),
+            ("bunx", vec!["bunx", "--bun", "freebuff"]),
+            ("bunx", vec!["bunx", "--cwd", "/tmp", "--", "freebuff"]),
+            ("bunx.exe", vec!["bunx.exe", "freebuff@latest"]),
+            ("bun", vec!["bun", "x", "freebuff"]),
+            ("bun.exe", vec!["bun.exe", "x", "freebuff"]),
+            ("bun", vec!["bun", "x", "--bun", "freebuff"]),
+            ("bun", vec!["bun", "--cwd", "/tmp", "x", "--", "freebuff"]),
+            (
+                "bun",
+                vec![
+                    "bun",
+                    "/home/user/.bun/install/global/node_modules/freebuff/index.js",
+                ],
+            ),
+            (
+                "bun.exe",
+                vec![
+                    "bun.exe",
+                    r"C:\Users\user\node_modules\freebuff\launcher.js",
+                ],
+            ),
+            ("pnpm", vec!["pnpm", "dlx", "freebuff"]),
+            ("pnpm", vec!["pnpm", "exec", "freebuff"]),
+            ("pnpm", vec!["pnpm", "exec", "--", "freebuff"]),
+            ("pnpm", vec!["pnpm", "-C", "/tmp", "dlx", "freebuff"]),
+            ("pnpm", vec!["pnpm", "--silent", "exec", "--", "freebuff"]),
+            (
+                "pnpm",
+                vec!["pnpm", "dlx", "--package", "freebuff", "freebuff"],
+            ),
+            (
+                "pnpm",
+                vec!["pnpm", "dlx", "--package=freebuff", "--", "freebuff"],
+            ),
+            (
+                "node",
+                vec![
+                    "node",
+                    "/usr/local/lib/node_modules/pnpm/bin/pnpm.cjs",
+                    "dlx",
+                    "freebuff",
+                ],
+            ),
+            ("yarn", vec!["yarn", "dlx", "freebuff"]),
+            ("yarn", vec!["yarn", "exec", "freebuff"]),
+            ("yarn", vec!["yarn", "exec", "--", "freebuff"]),
+            ("yarn", vec!["yarn", "--cwd", "/tmp", "dlx", "freebuff"]),
+            (
+                "yarn",
+                vec![
+                    "yarn",
+                    "--silent",
+                    "dlx",
+                    "--package",
+                    "freebuff",
+                    "freebuff",
+                ],
+            ),
+            (
+                "yarn",
+                vec!["yarn", "dlx", "--package=freebuff", "--", "freebuff"],
+            ),
+            (
+                "node",
+                vec![
+                    "node",
+                    "/usr/local/lib/node_modules/yarn/bin/yarn.js",
+                    "dlx",
+                    "freebuff",
+                ],
+            ),
+            (
+                "node",
+                vec![
+                    "node",
+                    "--no-warnings",
+                    "--input-type",
+                    "module",
+                    "/home/user/node_modules/freebuff/index.js",
+                ],
+            ),
+            (
+                "node.exe",
+                vec![
+                    "node.exe",
+                    "--require",
+                    "some-pkg",
+                    r"C:\Users\user\node_modules\freebuff\index.js",
+                ],
+            ),
+            ("node", vec!["node", "--", "npx", "freebuff"]),
+            (
+                "bun",
+                vec![
+                    "bun",
+                    "--silent",
+                    "/home/user/node_modules/freebuff/index.js",
+                ],
+            ),
+            (
+                "bun",
+                vec![
+                    "bun",
+                    "--preload",
+                    "./setup.ts",
+                    "/home/user/node_modules/freebuff/index.js",
+                ],
+            ),
+            ("npx", vec!["npx", "\"/home/user/My Tools/freebuff\""]),
+            (
+                "pnpm",
+                vec!["pnpm", "dlx", "\"C:\\Program Files\\freebuff.cmd\""],
+            ),
+        ];
+
+        for (name, argv) in cases {
+            let job = foreground_job_with_argv(name, &argv);
+            assert_eq!(
+                identify_agent_in_job(&job),
+                Some((Agent::Freebuff, "freebuff".to_string())),
+                "name={name} argv={argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn identify_agent_in_job_detects_freebuff_through_windows_shims() {
+        for (name, argv) in [
+            ("cmd.exe", vec!["cmd.exe", "/D", "/S", "/C", "npx freebuff"]),
+            (
+                "cmd.exe",
+                vec![
+                    "cmd.exe",
+                    "/D",
+                    "/S",
+                    "/C",
+                    "\"C:\\Users\\user\\AppData\\Roaming\\npm\\npx.cmd\" freebuff",
+                ],
+            ),
+            ("cmd.exe", vec!["cmd.exe", "/C", "npm exec -- freebuff"]),
+            ("cmd.exe", vec!["cmd.exe", "/C", "pnpm dlx freebuff"]),
+            ("cmd.exe", vec!["cmd.exe", "/C", "yarn dlx freebuff"]),
+            ("cmd.exe", vec!["cmd.exe", "/C", "bun x freebuff"]),
+            (
+                "cmd.exe",
+                vec![
+                    "cmd.exe",
+                    "/C",
+                    "node.exe \"C:\\Users\\user\\node_modules\\freebuff\\index.js\"",
+                ],
+            ),
+            (
+                "cmd.exe",
+                vec![
+                    "cmd.exe",
+                    "/C",
+                    "C:\\Users\\user\\AppData\\Roaming\\npm\\freebuff.cmd --continue chat",
+                ],
+            ),
+            (
+                "powershell.exe",
+                vec![
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-Command",
+                    "npx freebuff",
+                ],
+            ),
+            (
+                "powershell.exe",
+                vec![
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-Command",
+                    "npm exec -- freebuff",
+                ],
+            ),
+            (
+                "powershell.exe",
+                vec![
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-Command",
+                    "& 'C:\\Program Files\\nodejs\\node.exe' 'C:\\Users\\user\\node_modules\\freebuff\\index.js'",
+                ],
+            ),
+            (
+                "powershell.exe",
+                vec![
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-File",
+                    r"C:\Users\user\AppData\Roaming\npm\freebuff.ps1",
+                ],
+            ),
+            (
+                "powershell.exe",
+                vec![
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-File",
+                    r"C:\Users\user\AppData\Roaming\npm\npx.ps1",
+                    "freebuff",
+                ],
+            ),
+        ] {
+            let job = foreground_job_with_argv(name, &argv);
+            assert_eq!(
+                identify_agent_in_job(&job),
+                Some((Agent::Freebuff, "freebuff".to_string())),
+                "name={name} argv={argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn identify_agent_in_job_rejects_freebuff_launcher_negatives() {
+        for argv in [
+            vec!["node", "-e", "require('freebuff')"],
+            vec!["node", "--eval", "freebuff"],
+            vec!["node", "--eval=freebuff"],
+            vec!["node", "--print", "freebuff"],
+            vec!["node", "/path/other.js", "freebuff"],
+            vec!["node", "--require", "freebuff"],
+            vec!["node", "/path/to/freebuff-helper.js"],
+            vec!["bun", "-e", "freebuff"],
+            vec!["bun", "--eval", "freebuff"],
+            vec!["bun", "--print", "freebuff"],
+            vec!["bun", "x", "-e", "freebuff"],
+            vec!["npx", "freebuff-helper"],
+            vec!["npx", "my-freebuff"],
+            vec!["npx", "@evil/freebuff"],
+            vec!["npx", "freebuff@"],
+            vec!["npx", "--package", "freebuff"],
+            vec!["npx", "--prefix", "freebuff"],
+            vec!["npx", "-c", "echo freebuff"],
+            vec!["npx", "--call", "freebuff"],
+            vec!["npx", "--eval", "freebuff"],
+            vec!["npm", "install", "freebuff"],
+            vec!["npm", "run", "freebuff"],
+            vec!["npm", "exec", "--call", "echo freebuff"],
+            vec!["npm", "exec", "--", "node", "-e", "freebuff"],
+            vec!["npm", "exec", "--", "freebuff-helper"],
+            vec!["bunx", "freebuff-helper"],
+            vec!["bunx", "@evil/freebuff"],
+            vec!["bunx", "--cwd", "freebuff"],
+            vec!["bun", "x", "freebuff-helper"],
+            vec!["bun", "run", "freebuff"],
+            vec!["bun", "add", "freebuff"],
+            vec!["pnpm", "add", "freebuff"],
+            vec!["pnpm", "run", "freebuff"],
+            vec!["pnpm", "dlx", "freebuff-helper"],
+            vec!["pnpm", "dlx", "@evil/freebuff"],
+            vec!["pnpm", "exec", "--package", "freebuff"],
+            vec!["pnpm", "dlx", "-c", "freebuff"],
+            vec!["yarn", "add", "freebuff"],
+            vec!["yarn", "run", "freebuff"],
+            vec!["yarn", "dlx", "freebuff-helper"],
+            vec!["yarn", "dlx", "@evil/freebuff"],
+            vec!["yarn", "exec", "-e", "freebuff"],
+            vec![
+                "node",
+                "/usr/lib/node_modules/npm/bin/npx-cli.js",
+                "-e",
+                "freebuff",
+            ],
+            vec![
+                "node",
+                "/usr/lib/node_modules/npm/bin/npm-cli.js",
+                "exec",
+                "--call",
+                "freebuff",
+            ],
+            vec![
+                "node",
+                "-e",
+                "freebuff",
+                "/home/user/node_modules/freebuff/index.js",
+            ],
+        ] {
+            let job = foreground_job_with_argv(argv[0], &argv);
+            assert_eq!(identify_agent_in_job(&job), None, "argv={argv:?}");
+        }
+    }
+
+    #[test]
+    fn identify_agent_in_job_detects_freebuff_from_cmdline_when_argv_is_unavailable() {
+        for (name, cmdline) in [
+            ("MainThread", "npx freebuff"),
+            (
+                "node.exe",
+                r#"node.exe "C:\Users\user\node_modules\freebuff\index.js""#,
+            ),
+            ("cmd.exe", r#"cmd.exe /D /S /C "npx.cmd freebuff""#),
+        ] {
+            let job = crate::platform::ForegroundJob {
+                process_group_id: 123,
+                processes: vec![crate::platform::ForegroundProcess {
+                    pid: 123,
+                    name: name.to_string(),
+                    argv0: None,
+                    argv: None,
+                    cmdline: Some(cmdline.to_string()),
+                }],
+            };
+            assert_eq!(
+                identify_agent_in_job(&job),
+                Some((Agent::Freebuff, "freebuff".to_string())),
+                "name={name} cmdline={cmdline}"
+            );
+        }
+    }
+
+    #[test]
+    fn identify_agent_process_prefers_native_freebuff_child_over_launcher() {
+        let launcher = || {
+            foreground_process(
+                100,
+                "node",
+                &["node", "/home/user/node_modules/freebuff/index.js"],
+            )
+        };
+        let native = || foreground_process(101, "freebuff", &["freebuff", "--continue", "chat"]);
+
+        let leader_job = crate::platform::ForegroundJob {
+            process_group_id: 100,
+            processes: vec![launcher(), native()],
+        };
+        assert_eq!(
+            identify_agent_process_in_job(&leader_job),
+            Some((Agent::Freebuff, "freebuff".to_string(), 101))
+        );
+
+        let fallback_job = crate::platform::ForegroundJob {
+            process_group_id: 200,
+            processes: vec![launcher(), native()],
+        };
+        assert_eq!(
+            identify_agent_process_in_job(&fallback_job),
+            Some((Agent::Freebuff, "freebuff".to_string(), 101))
+        );
+
+        let direct_job = crate::platform::ForegroundJob {
+            process_group_id: 101,
+            processes: vec![native()],
+        };
+        assert_eq!(
+            identify_agent_process_in_job(&direct_job),
+            Some((Agent::Freebuff, "freebuff".to_string(), 101))
         );
     }
 
