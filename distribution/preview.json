@@ -2,32 +2,59 @@
   "schema_version": 1,
   "channel": "preview",
   "base_version": "0.9.5",
-  "build_id": "2026-12-15-85b6e33a5447",
-  "commit": "85b6e33a54478d6f313efa203017a22264c788e7",
-  "built_at": "2026-12-15T21:52:00Z",
+  "build_id": "2026-12-16-69fce95bdd0f",
+  "commit": "69fce95bdd0f6d86e51f47b29dc719073b44794f",
+  "built_at": "2026-12-16T15:49:39Z",
   "protocol": 22,
   "endpoint_generation": 1,
-  "notes": "Preview build 2026-12-15-85b6e33a5447\n\n[View changes](https://github.com/MBanucu/herdr/compare/47171967debcccb0d1997e645df6247261b3cbaa...85b6e33a54478d6f313efa203017a22264c788e7)",
+  "notes": "Preview build 2026-12-16-69fce95bdd0f\n\n[View changes](https://github.com/MBanucu/herdr/compare/85b6e33a54478d6f313efa203017a22264c788e7...69fce95bdd0f6d86e51f47b29dc719073b44794f)",
   "assets": {
     "linux-x86_64": {
-      "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-15-85b6e33a5447/herdr-linux-x86_64",
-      "sha256": "234d5f81a07cdff6ed554e30b3548220ca354470c96b77bd58c78e0eed0223eb"
+      "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-16-69fce95bdd0f/herdr-linux-x86_64",
+      "sha256": "39533c7948135426aea40526a89eaa9f3fa53c46b3998c095b851db4cd6f0135"
     },
     "linux-aarch64": {
-      "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-15-85b6e33a5447/herdr-linux-aarch64",
-      "sha256": "07e1561524b2a4d802f47e7bd8cf229774bdf194e3e483b48adee3d9565bec48"
+      "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-16-69fce95bdd0f/herdr-linux-aarch64",
+      "sha256": "7895c16c82574d87fb2fbf3fa0c634cb2ea9d1cd2b5f8714fdbf4038d960a342"
     },
     "windows-x86_64": {
-      "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-15-85b6e33a5447/herdr-windows-x86_64.zip",
-      "sha256": "a18afa5783beb9809733d483dd01efe7f574c792dd6a96417014ddb358fa733f",
+      "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-16-69fce95bdd0f/herdr-windows-x86_64.zip",
+      "sha256": "571ac6256ec14567a664b62543f787b41f3d2455b967a64dea087521a279a1e4",
       "format": "zip"
     },
     "termux-aarch64": {
-      "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-15-85b6e33a5447/herdr-termux-aarch64",
-      "sha256": "fa7d57972f81f5f06b37ed6c4e51f321ceb24918d92dd948c502a1e849cfd94b"
+      "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-16-69fce95bdd0f/herdr-termux-aarch64",
+      "sha256": "ca92a3082c89dcea69c2e1dad1922b4e89064103c99e5f25ee04e0d9be408a4d"
     }
   },
   "builds": {
+    "2026-12-16-69fce95bdd0f": {
+      "base_version": "0.9.5",
+      "commit": "69fce95bdd0f6d86e51f47b29dc719073b44794f",
+      "built_at": "2026-12-16T15:49:39Z",
+      "protocol": 22,
+      "endpoint_generation": 1,
+      "tag": "preview-2026-12-16-69fce95bdd0f",
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-16-69fce95bdd0f/herdr-linux-x86_64",
+          "sha256": "39533c7948135426aea40526a89eaa9f3fa53c46b3998c095b851db4cd6f0135"
+        },
+        "linux-aarch64": {
+          "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-16-69fce95bdd0f/herdr-linux-aarch64",
+          "sha256": "7895c16c82574d87fb2fbf3fa0c634cb2ea9d1cd2b5f8714fdbf4038d960a342"
+        },
+        "windows-x86_64": {
+          "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-16-69fce95bdd0f/herdr-windows-x86_64.zip",
+          "sha256": "571ac6256ec14567a664b62543f787b41f3d2455b967a64dea087521a279a1e4",
+          "format": "zip"
+        },
+        "termux-aarch64": {
+          "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-12-16-69fce95bdd0f/herdr-termux-aarch64",
+          "sha256": "ca92a3082c89dcea69c2e1dad1922b4e89064103c99e5f25ee04e0d9be408a4d"
+        }
+      }
+    },
     "2026-12-15-85b6e33a5447": {
       "base_version": "0.9.5",
       "commit": "85b6e33a54478d6f313efa203017a22264c788e7",
