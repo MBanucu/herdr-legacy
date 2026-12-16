@@ -1,7 +1,7 @@
 id = "freebuff"
-version = "2026.12.16.2"
+version = "2026.12.16.4"
 min_engine_version = 1
-updated_at = "2026-12-16T20:36:00Z"
+updated_at = "2026-12-16T21:22:00Z"
 
 # Freebuff (freebuff.com) terminal UI detection based on issue #9 and #32
 # captures.
@@ -15,9 +15,10 @@ updated_at = "2026-12-16T20:36:00Z"
 #   immediately above the prompt or startup box.
 # - blocked: ask-user dialog ("Some questions for you"), repository trust
 #   prompt, sign-in/login gate and login error screens, session takeover
-#   prompt, or the released-session model-retry modal.
-# Unverified permission/tool approval, plan approval, mid-run session-expired,
-# and update/restart states are intentionally not classified yet.
+#   prompt, released-session model-retry modal, or the mid-run
+#   session-expired Error panel.
+# Unverified permission/tool approval, plan approval, and update/restart
+# states are intentionally not classified yet.
 # The title is prompt-derived and has no spinner, and stale transcript
 # text is not live state evidence.
 
@@ -49,6 +50,33 @@ contains = [
 not = [
   { contains = ["✕ End session"] },
   { line_regex = ['^[ \t]*╭─+╮[ \t]*\r?$'] },
+]
+
+[[rules]]
+id = "freebuff_session_expired_error"
+state = "blocked"
+priority = 930
+region = "bottom_non_empty_lines(12)"
+visible_blocker = true
+# Mid-run free-session-expired Error panel (HTTP 410 and 428 render the same
+# visible UI). The long message row is matched with wrap-tolerant whitespace
+# and optional box-border/scrollbar glyphs so narrow panes still match. The rounded
+# composer stays live, so prompt-box borders and placeholder text are not
+# exclusion gates. Old Error text can remain above resumed
+# working/startup/retry or idle chrome; exclude each live state. The
+# higher-priority released-session modal wins when both panels are visible.
+contains = [
+  "Error",
+]
+regex = [
+  'Your[ \t\r\n│█▄]+free[ \t\r\n│█▄]+session[ \t\r\n│█▄]+ended,[ \t\r\n│█▄]+so[ \t\r\n│█▄]+the[ \t\r\n│█▄]+agent[ \t\r\n│█▄]+stopped[ \t\r\n│█▄]+here\.[ \t\r\n│█▄]+Send[ \t\r\n│█▄]+a[ \t\r\n│█▄]+message[ \t\r\n│█▄]+to[ \t\r\n│█▄]+start[ \t\r\n│█▄]+a[ \t\r\n│█▄]+new[ \t\r\n│█▄]+session[ \t\r\n│█▄]+and[ \t\r\n│█▄]+continue\.',
+]
+not = [
+  { contains = ["✕ End session"] },
+  { contains = ["Chat: New chat"] },
+  { contains = ["Starting your model session"] },
+  { regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n(?:[ \t]*╭─+╮[ \t]*\r?$|[ \t]*❯[ \t][^\r\n]*\r?$)'] },
+  { regex = ["(?m)^[ \\t]*(?:Can't reach Freebuff's servers\\. Retrying… Try another network\\.|retrying\\.\\.\\.)[ \\t]*\\r?\\n[ \\t]*(?:╭─+╮[ \\t]*\\r?$|┌─+┐[ \\t]*\\r?$|❯[ \\t])"] },
 ]
 
 [[rules]]
