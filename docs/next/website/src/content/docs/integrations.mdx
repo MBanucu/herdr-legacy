@@ -1,9 +1,9 @@
 ---
 title: Integrations
-description: Install Herdr integrations for Pi, OMP, Claude Code, Codex, GitHub Copilot CLI, Devin CLI, Droid, Kimi Code CLI, OpenCode, Kilo Code CLI, Hermes Agent, Qoder CLI, Qwen Code, Letta Code, Cursor Agent CLI, MastraCode, Antigravity CLI, Grok CLI, and Freebuff.
+description: Install Herdr integrations for Pi, OMP, Claude Code, Codex, GitHub Copilot CLI, Devin CLI, Droid, Kimi Code CLI, OpenCode, Kilo Code CLI, Hermes Agent, Qoder CLI, Qwen Code, Letta Code, Cursor Agent CLI, MastraCode, Antigravity CLI, and Grok CLI, plus Freebuff's optional compatibility module.
 ---
 
-Herdr detects the agents it supports automatically. Install an agent's integration so Herdr can resume the same session after a server restart. Some integrations also report the agent's state directly. See [Agents](/docs/agents/) for which agents Herdr supports and which support Herdr themselves.
+Herdr detects the agents it supports automatically. Most agents need an integration to resume the same session after a server restart; Freebuff session identity and restore are built into Herdr and need no integration. Some integrations also report the agent's state directly. See [Agents](/docs/agents/) for which agents Herdr supports and which support Herdr themselves.
 
 ## Install integrations
 
@@ -59,11 +59,11 @@ Herdr saves integration configs atomically on Linux/macOS and for new files; exi
 
 ## How Herdr uses integrations
 
-Most integrations tell Herdr which session the agent is in, so Herdr can resume it after a server restart; Freebuff session discovery is built into Herdr and needs no integration. Turn this off with `[session] resume_agents_on_restore = false`.
+Most integrations tell Herdr which session the agent is in, so Herdr can resume it after a server restart. Freebuff needs no integration: Herdr's server resolves Freebuff session identity natively, and the optional compatibility reporter is a no-op that provides no discovery or state. Native session restore can be turned off with `[session] resume_agents_on_restore = false`.
 
 The Pi, OMP, Kimi Code CLI, OpenCode, Kilo Code CLI, and MastraCode integrations also report the agent's state. While they report, Herdr uses them instead of reading the screen. The others leave state to screen detection.
 
-Native session restore requires current Herdr integrations: Pi integration version `2`, OMP version `3`, Claude Code version `6`, Codex version `5`, GitHub Copilot CLI version `2`, Devin CLI version `2`, Droid version `2`, Kimi Code CLI version `3`, Qoder CLI version `2`, Qwen Code version `1`, Letta Code version `1`, Cursor Agent CLI version `1`, Grok CLI version `2`, OpenCode version `5`, Kilo Code CLI version `1`, Hermes Agent version `5`, MastraCode version `1`, or Antigravity CLI version `1`. Freebuff uses built-in native session discovery and does not require an integration. Check installed versions with `herdr integration status`.
+For integration-backed agents, native session restore requires current Herdr integrations: Pi integration version `2`, OMP version `3`, Claude Code version `6`, Codex version `5`, GitHub Copilot CLI version `2`, Devin CLI version `2`, Droid version `2`, Kimi Code CLI version `3`, Qoder CLI version `2`, Qwen Code version `1`, Letta Code version `1`, Cursor Agent CLI version `1`, Grok CLI version `2`, OpenCode version `5`, Kilo Code CLI version `1`, Hermes Agent version `5`, MastraCode version `1`, or Antigravity CLI version `1`. Freebuff uses built-in native session discovery and does not require an integration. Check installed versions with `herdr integration status`.
 
 ## Integrate your own agent
 
@@ -333,9 +333,15 @@ After Grok emits a session start event, Herdr can use the reported session id to
 
 ## Freebuff
 
-Freebuff session identity is built into Herdr. Herdr resolves the active chat from Freebuff's foreground process and project logs, then restores the pane with `freebuff --continue <id>` after a server restart. No integration is required, and standalone Freebuff use without Herdr is unchanged.
+### Session identity and restore
 
-An optional compatibility integration remains for existing installations:
+Freebuff session identity and restore are built into Herdr and require no integration; standalone Freebuff use without Herdr is unchanged. For each Freebuff pane, Herdr's server resolves the active chat from the foreground Freebuff process, its working directory and config directory, and Freebuff's project chat logs. On Linux, readable open-file evidence can identify the active chat log directly; when open-file evidence is unavailable or inconclusive (including on Termux, where it is best-effort), Herdr falls back to a foreground-PID scan of that project's own logs.
+
+Herdr stores the resolved chat as the pane's `agent_session` with source `herdr:freebuff` and, when native session restore is enabled, resumes the pane with `freebuff --continue <id>` after a server restart. A restored or `--continue` launch-seeded id is provisional until live native evidence confirms or replaces it. After `/new` or its aliases, Herdr clears the previous session until a new chat log appears; stopping during that window restores a plain shell instead of resuming the old chat. Missing, invalid, duplicated, or stale references also restore as normal shells in the saved directory. Terminal-title `/new` signals only help detect the new-chat transition; they never supply a chat id. See [Session state and restore](/docs/session-state/) for restore controls, including `[session] resume_agents_on_restore = false`.
+
+### Integration reporter
+
+The Freebuff compatibility integration is optional and is never required for detection, session identity, or restore. Settings may offer it for install or update, and `herdr integration status` tracks its file, but the only useful reason to install it is to replace an older legacy reporter with the current no-op module:
 
 ```bash
 herdr integration install freebuff
@@ -347,11 +353,29 @@ It writes a deprecated no-op module to:
 ~/.agents/herdr-freebuff/herdr-agent-state.ts
 ```
 
-Earlier versions of this module watched Freebuff chat logs and reported session ids to Herdr's local socket. That discovery is now owned by Herdr's server, so the current module does not read logs, inspect processes, or connect to the socket. Herdr still accepts reports from an older installed reporter as optional hints, but native discovery has authority and ignores conflicting or pending `/new` hints. The module leaves other files in `~/.agents` untouched and never reads or changes Freebuff credentials.
+Earlier versions of this module watched Freebuff chat logs and reported session ids to Herdr's local socket. That discovery is now owned by Herdr's server, so the current module performs no discovery, reads no logs or processes, reports no state or session identity, and never connects to the socket. It leaves other files in `~/.agents` untouched and never reads or changes Freebuff credentials. Without the integration, native detection, session identity, and restore work normally; installing it on a fresh setup adds no functionality.
 
-The compatibility module is a no-op inside and outside Herdr and does not contact the Herdr socket. Restart Freebuff after installing or updating the integration if an older reporter module was loaded in the running process. Native discovery and restore work without reinstalling or restarting Freebuff; reinstalling replaces the old reporter file with the no-op version, and uninstalling removes only the Herdr-managed file and its empty `~/.agents/herdr-freebuff` directory. Availability checks for the `freebuff` command on `PATH` or Freebuff's config layout (`FREEBUFF_CONFIG_DIR` when it is an absolute path, otherwise `~/.config/manicode`).
+Herdr still accepts reports from an older installed reporter as optional, non-authoritative hints. Native discovery has authority and ignores hints that conflict with its result or arrive during a pending `/new` window. Reinstall the integration only to replace an old reporter file with the no-op version; restart Freebuff afterward if the old module was already loaded. Native discovery and restore work without reinstalling or restarting Freebuff. Uninstalling removes only the Herdr-managed file and its empty `~/.agents/herdr-freebuff` directory.
 
-Freebuff's `idle`, `working`, and `blocked` states come from native screen detection. Verified working screens include startup, the live status line, and the connection-retry warning; verified blocked screens include ask-user questions, repository trust, sign-in or login errors, and session takeover prompts. Tool or plan approvals, mid-run session expiry, and update/restart dialogs are not classified yet, so an unexpected prompt can fall back to `idle`; inspect the pane before responding. Herdr recognizes the native binary, `node`/`bun`-wrapped scripts, known `node_modules/freebuff` entrypoints, and `npx`, `npm exec`, `bunx`, `pnpm dlx`/`exec`, and `yarn dlx`/`exec` launchers; if a host-visible wrapper hides the process, set `HERDR_AGENT=freebuff`. After `/new` or its aliases, Herdr clears the previous session until a new chat log appears, so stopping during that window restores a plain shell instead of resuming the old chat. If Freebuff emits OSC 7501 state reports, Herdr uses them for agent state only; OSC 7501 never carries a chat id.
+The integration target is available when `freebuff` is on `PATH`, or when the resolved Freebuff config directory exists and contains a `freebuff` executable (`freebuff.exe` on Windows) or a `projects` directory. Herdr uses `FREEBUFF_CONFIG_DIR` when it is set to an absolute path, otherwise `~/.config/manicode`; a relative override is invalid.
+
+### State detection and limitations
+
+Freebuff's `idle`, `working`, and `blocked` states come from Herdr's native screen manifest detection; the compatibility reporter never provides state. If Freebuff emits OSC 7501 program-status reports, Herdr uses them for agent state only. OSC 7501 never carries a chat id, and neither OSC 7501 nor the compatibility reporter provides session identity.
+
+The bundled manifest covers:
+
+- `idle`: active-session prompt with `✕ End session` in rounded or compact layouts, and new-chat idle with the placeholder prompt and `Chat: New chat`.
+- `working`: the startup session box, the live lowercase `thinking...`/`working...` status line with `■ Esc` above the rounded or compact prompt, and the connection-retry status above the prompt or startup box.
+- `blocked`: the ask-user dialog, sign-in/login gate, repository trust prompt, login error, and session takeover prompt.
+
+Live validation with Freebuff 0.2.38 reproduced the idle states, startup and connection retry, compact working status, login gate, ask-user dialog, and Esc-to-idle transition. The trust prompt, login error, and takeover prompt have manifest rules but were not reproduced live, and timed or `working...` status variants were not re-captured. Tool or plan approvals, mid-run session expiration, update/restart dialogs, in-turn retry, background work, and some wording or layout variants are not classified yet. An unrecognized prompt may fall back to `idle`; inspect the pane before responding.
+
+Herdr recognizes the native binary, `node`/`bun`-wrapped scripts, known `node_modules/freebuff` entrypoints, and `npx`, `npm exec`, `bunx`, `pnpm dlx`/`exec`, and `yarn dlx`/`exec` launchers; if a host-visible wrapper hides the process, set `HERDR_AGENT=freebuff`.
+
+### Android and Termux
+
+Native Termux on Android is supported on `aarch64` through the fork-owned build; see [Android and Termux](/docs/android-termux/) for installation, updates, limitations, and the Freebuff verification checklist. Freebuff detection, session identity, and restore still need no integration on Termux. Because open-file inspection is best-effort there, discovery falls back to a foreground-PID scan of the project's own Freebuff logs; if no active chat can be proven, the pane restores as a normal shell in its saved directory.
 
 ## Custom status labels
 

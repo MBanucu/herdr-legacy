@@ -186,7 +186,7 @@ If you installed optional agent integrations, remove them with `herdr integratio
 | SSH and remote bridge | Uses `/data/data/com.termux/files/usr/etc/ssh/ssh_config`. SSH multiplexing is disabled because the Termux prefix leaves too little room for OpenSSH control-socket names. `/tmp` is never used as a fallback; an overlong remote bridge path reports an error. |
 | PTY and terminal | Supported through the shared Unix PTY backend and vendored libghostty terminal. |
 
-Freebuff session discovery remains built into Herdr and needs no integration; see [Integrations](/docs/integrations/#freebuff). On Termux, open-file inspection is best-effort, so when open-descriptor evidence is empty or unreadable, Herdr continues with a foreground-PID scan of only the project's own Freebuff logs. Freebuff panes restore with `freebuff --continue <id>` when an active chat can be proven; otherwise the pane restores as a normal shell.
+Freebuff needs no integration on Android/Termux: Herdr's server resolves Freebuff session identity natively and restores with `freebuff --continue <id>` when restore is enabled and an active chat can be proven; otherwise the pane restores as a normal shell. See [Integrations](/docs/integrations/#freebuff) for the full Freebuff model, including the optional no-op compatibility reporter and native screen-detection coverage. On Termux, open-file inspection is best-effort, so when open-descriptor evidence is empty or unreadable, Herdr continues with a foreground-PID scan of only the project's own Freebuff logs.
 
 ## Verification checklist
 

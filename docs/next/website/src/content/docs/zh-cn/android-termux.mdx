@@ -186,7 +186,7 @@ rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/herdr"
 | SSH 与远程桥接 | 使用 `/data/data/com.termux/files/usr/etc/ssh/ssh_config`。由于 Termux 前缀留给 OpenSSH 控制 socket 名称的空间不足，SSH 多路复用已禁用。不会回退到 `/tmp`；过长的远程桥接路径会报告错误。 |
 | PTY 与终端 | 通过共享 Unix PTY 后端和内嵌 libghostty 终端支持。 |
 
-Freebuff 会话发现内置于 Herdr，无需安装集成（参见[集成](/zh-cn/docs/integrations/#freebuff)）。在 Termux 上，打开文件检查是尽力而为的，因此当打开描述符证据为空或不可读时，Herdr 会继续仅按前台 PID 扫描项目自身的 Freebuff 日志。能够证明活动聊天时，Freebuff 窗格使用 `freebuff --continue <id>` 恢复；否则窗格作为普通 shell 恢复。
+在 Android/Termux 上，Freebuff 无需集成：Herdr 服务器会原生解析 Freebuff 会话身份，并在启用恢复且能够证明活动聊天时使用 `freebuff --continue <id>` 恢复；否则窗格作为普通 shell 恢复。完整 Freebuff 模型（包括可选的空操作兼容上报器和原生屏幕检测覆盖范围）请参阅[集成](/zh-cn/docs/integrations/#freebuff)。在 Termux 上，打开文件检查是尽力而为的，因此当打开描述符证据为空或不可读时，Herdr 会继续仅按前台 PID 扫描项目自身的 Freebuff 日志。
 
 ## 验证清单
 

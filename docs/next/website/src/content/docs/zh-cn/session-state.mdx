@@ -74,7 +74,7 @@ pane_history = true
 
 ## 智能体原生会话恢复
 
-一些智能体可以恢复它们自己的对话会话。Herdr 可以使用官方集成上报的会话引用,在 Herdr 服务器重启后重新启动受支持的智能体窗格。
+一些智能体可以恢复它们自己的对话会话。Herdr 可以在 Herdr 服务器重启后，使用来自其内置 Freebuff 发现或当前官方 Herdr 集成的原生会话引用，或者智能体自身上报的恢复命令，重新启动受支持的智能体窗格。
 
 这默认开启。关闭方法:
 
@@ -83,11 +83,13 @@ pane_history = true
 resume_agents_on_restore = false
 ```
 
-Herdr 会恢复通过 Herdr 内置的 Freebuff 原生检测或当前官方 Herdr 集成获得原生会话引用的窗格,以及智能体自己上报了恢复命令的窗格。参阅[为你的智能体添加 Herdr 支持](/zh-cn/docs/add-herdr-support/)。
+Herdr 会恢复通过 Herdr 内置的 Freebuff 原生发现或当前官方 Herdr 集成获得原生会话引用的窗格，以及智能体自己上报了恢复命令的窗格。参阅[为你的智能体添加 Herdr 支持](/zh-cn/docs/add-herdr-support/)。
+
+Freebuff 的发现和恢复无需集成：Herdr 会原生解析并存储活动聊天，恢复得到的 ID 在实时 Freebuff 证据确认或替换之前保持暂定。执行 `/new` 或其别名后，Herdr 会清除旧会话直到新聊天出现，因此在该窗口内恢复会启动 shell，而不会恢复旧聊天。完整模型以及 Termux 的尽力而为发现行为请参阅 [Freebuff](/zh-cn/docs/integrations/#freebuff) 和 [Android 与 Termux](/zh-cn/docs/android-termux/)。
 
 当客户端连接并提供终端尺寸和主题上下文后,Herdr 会跨工作区和标签页恢复符合条件的智能体窗格,不需要等每个窗格被聚焦。
 
-智能体原生会话恢复需要以下版本或更新的 Herdr 集成:
+对于由集成提供会话引用的智能体，智能体原生会话恢复需要以下版本或更新的 Herdr 集成；Freebuff 不需要集成：
 
 | 智能体 | 最低 Herdr 集成版本 | 恢复命令 |
 | --- | --- | --- |

@@ -186,7 +186,7 @@ rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/herdr"
 | SSH とリモートブリッジ | `/data/data/com.termux/files/usr/etc/ssh/ssh_config` を使用します。Termux プレフィックスでは OpenSSH の制御ソケット名に十分な余裕がないため、SSH 多重化は無効です。`/tmp` へのフォールバックは行わず、リモートブリッジのパスが長すぎる場合はエラーを報告します。 |
 | PTY とターミナル | 共有 Unix PTY バックエンドと同梱の libghostty ターミナルで対応しています。 |
 
-Freebuff のセッション検出は Herdr に組み込まれており、インテグレーションは不要です ([インテグレーション](/ja/docs/integrations/#freebuff)を参照)。Termux ではオープンファイル検査がベストエフォートのため、オープンディスクリプタの証拠が空か読めない場合、Herdr はそのプロジェクトの Freebuff ログだけをフォアグラウンド PID でスキャンして続行します。アクティブなチャットを証明できる場合は `freebuff --continue <id>` で復元し、できない場合は通常のシェルとして復元します。
+Android/Termux の Freebuff にインテグレーションは不要です。Herdr サーバーが Freebuff のセッション識別をネイティブに解決し、復元が有効でアクティブなチャットを証明できる場合は `freebuff --continue <id>` で復元します。証明できない場合は通常のシェルとして復元します。任意の空操作互換レポーターやネイティブなスクリーン検出の範囲を含む Freebuff の全体像は[インテグレーション](/ja/docs/integrations/#freebuff)を参照してください。Termux ではオープンファイル検査がベストエフォートのため、オープンディスクリプタの証拠が空か読めない場合、Herdr はそのプロジェクトの Freebuff ログだけをフォアグラウンド PID でスキャンして続行します。
 
 ## 動作確認チェックリスト
 

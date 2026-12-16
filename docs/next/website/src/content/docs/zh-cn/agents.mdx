@@ -15,7 +15,7 @@ Herdr 为同时运行多个编程智能体而生。每个智能体都待在一�
 
 ### 由 Herdr 支持
 
-Herdr 能识别这些智能体,并从它们在屏幕上绘制的内容读取状态。要在 Herdr 服务器重启后回到同一个会话,请用 `herdr integration install <name>` 安装该智能体的集成。每个集成会安装什么,见[集成](/zh-cn/docs/integrations/)。
+Herdr 能识别这些智能体,并从它们在屏幕上绘制的内容读取状态。大多数智能体需要在 Herdr 服务器重启后回到同一个会话时用 `herdr integration install <name>` 安装集成；Freebuff 的会话发现与恢复内置于 Herdr,无需集成。每个集成会安装什么,见[集成](/zh-cn/docs/integrations/)。
 
 | 智能体 | 集成 | 说明 |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ Herdr 能识别这些智能体,并从它们在屏幕上绘制的内容读取状�
 | Amp | 无 | 仅状态 |
 | Kiro CLI | 无 | 仅状态 |
 | Maki | 无 | 仅状态 |
-| Freebuff | `freebuff` | 屏幕清单状态和 Herdr 内置会话检测 |
+| Freebuff | 无 | 屏幕清单状态；Herdr 内置会话发现与恢复；可选的空操作兼容集成 |
 | Gemini CLI | 无 | 仅状态,测试较少 |
 | Cline | 无 | 仅状态,测试较少 |
 
