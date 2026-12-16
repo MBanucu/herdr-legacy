@@ -348,6 +348,7 @@ pub(super) async fn refresh_native_freebuff_session(
 mod tests {
     use super::*;
     use std::fs;
+    use std::io::Write;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -408,7 +409,7 @@ mod tests {
         }
     }
 
-    fn write_log(config_dir: &Path, cwd: &Path, chat_id: &str, pid: u32, timestamp: &str) {
+    fn chat_log_dir(config_dir: &Path, cwd: &Path, chat_id: &str) -> PathBuf {
         let slug = cwd
             .file_name()
             .and_then(|name| name.to_str())
@@ -419,6 +420,10 @@ mod tests {
             .join("chats")
             .join(chat_id);
         fs::create_dir_all(&chat_dir).expect("create chat dir");
+        chat_dir
+    }
+
+    fn log_line(pid: u32, timestamp: &str) -> String {
         let line = serde_json::json!({
             "level": "INFO",
             "timestamp": timestamp,
@@ -426,7 +431,23 @@ mod tests {
             "hostname": "test",
             "msg": "Main prompt finished"
         });
-        fs::write(chat_dir.join("log.jsonl"), format!("{line}\n")).expect("write chat log");
+        format!("{line}\n")
+    }
+
+    fn write_log(config_dir: &Path, cwd: &Path, chat_id: &str, pid: u32, timestamp: &str) {
+        let chat_dir = chat_log_dir(config_dir, cwd, chat_id);
+        fs::write(chat_dir.join("log.jsonl"), log_line(pid, timestamp)).expect("write chat log");
+    }
+
+    fn append_log(config_dir: &Path, cwd: &Path, chat_id: &str, pid: u32, timestamp: &str) {
+        let chat_dir = chat_log_dir(config_dir, cwd, chat_id);
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(chat_dir.join("log.jsonl"))
+            .expect("open chat log");
+        file.write_all(log_line(pid, timestamp).as_bytes())
+            .expect("append chat log");
     }
 
     fn chat(chat_id: &str) -> crate::freebuff_session::ActiveFreebuffChat {
@@ -1118,7 +1139,7 @@ mod tests {
 
         // `/history` resuming the older chat appends to its log with the same
         // pid; fresh bytes prove it is active again rather than stale.
-        write_log(
+        append_log(
             &config,
             &cwd,
             old_chat,

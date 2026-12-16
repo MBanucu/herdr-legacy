@@ -1431,8 +1431,8 @@ mod tests {
         let config = temp.path().join("config");
         let cwd = cwd_for(temp.path(), "alpha");
 
-        let old_chat = "2026-12-15T04:00:00.000Z";
-        let new_chat = "2026-12-15T04:00:05.000Z";
+        let old_chat = "2026-12-15T04-00-00.000Z";
+        let new_chat = "2026-12-15T04-00-05.000Z";
         let old_log = write_log(
             &config,
             &cwd,
@@ -1636,8 +1636,8 @@ mod tests {
         let config = temp.path().join("config");
         let cwd = cwd_for(temp.path(), "alpha");
 
-        let old_chat = "2026-12-15T04:00:00.000Z";
-        let new_chat = "2026-12-15T04:00:05.000Z";
+        let old_chat = "2026-12-15T04-00-00.000Z";
+        let new_chat = "2026-12-15T04-00-05.000Z";
         write_log(
             &config,
             &cwd,
@@ -1670,7 +1670,7 @@ mod tests {
             Some(expected_chat(&cwd, &config, new_chat))
         );
 
-        let other_chat = "2026-12-15T04:01:00.000Z";
+        let other_chat = "2026-12-15T04-01-00.000Z";
         write_log(
             &config,
             &cwd,
@@ -1693,7 +1693,7 @@ mod tests {
         let temp = TestDir::new("capability-fallback");
         let config = temp.path().join("config");
         let cwd = cwd_for(temp.path(), "alpha");
-        let chat_id = "2026-12-15T04:02:00.000Z";
+        let chat_id = "2026-12-15T04-02-00.000Z";
         let log = write_log(
             &config,
             &cwd,
@@ -1971,11 +1971,11 @@ mod tests {
 
         let relative_probe = FixtureProbe::missing_cwd()
             .with_pid_cwd(100, Some(PathBuf::from("relative")))
-            .with_pid_cwd(101, Some(PathBuf::from("/native")));
+            .with_pid_cwd(101, Some(native_cwd.clone()));
         let cwd = freebuff_cwd_with(&job, Some(100), |pid| relative_probe.process_cwd(pid));
         assert_eq!(
             cwd.as_deref(),
-            Some(Path::new("/native")),
+            Some(native_cwd.as_path()),
             "relative agent cwd must fall through to the next foreground process"
         );
     }
