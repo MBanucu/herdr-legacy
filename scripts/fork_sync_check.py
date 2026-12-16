@@ -210,7 +210,10 @@ def validate_fork_endpoints(repo_root: Path = REPO_ROOT) -> list[str]:
                 errors.append(
                     f"{relative}: must not contain upstream manifest URL {upstream_url}"
                 )
-    for relative in RUNTIME_MANIFEST_PATHS + ("distribution/install.ps1",):
+    for relative in RUNTIME_MANIFEST_PATHS + (
+        "distribution/install.ps1",
+        "distribution/install.sh",
+    ):
         path = repo_root / relative
         try:
             content = path.read_text(encoding="utf-8")

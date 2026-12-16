@@ -67,12 +67,17 @@ the installer, or current documentation. Existing immutable legacy releases may
 remain for provenance but are outside the supported channel contract.
 
 Termux updates are always out-of-band because in-app self-update is disabled
-(see below). Stable Termux installs use the fork installer (which resolves the
-stable manifest) or a manually downloaded stable asset. Preview Termux installs
-are manual: download `herdr-termux-aarch64` from the selected fork
-`preview-*` release and verify the SHA-256 recorded in `distribution/preview.json`.
-The installer does not silently switch channels, and preview URLs never appear
-under a stable version.
+(see below). The fork installer resolves either channel explicitly: stable is
+the default, and preview is selected with `HERDR_CHANNEL=preview` or
+`--channel preview`, which reads `distribution/preview.json`, verifies
+`assets.termux-aarch64.sha256`, and installs `herdr-termux-aarch64`. A manually
+downloaded stable or preview asset verified against the matching manifest
+remains an equivalent fallback. The installer never silently switches channels,
+and preview URLs never appear under a stable version. Termux preview assets are
+built with the same preview channel identity and build id as other preview
+assets through the reusable `termux-aarch64.yml` inputs
+(`HERDR_BUILD_CHANNEL`, `HERDR_BUILD_ID`, `HERDR_BUILD_COMMIT`), so
+`herdr --version` reports `<base_version>-preview.<build_id>`.
 
 ## Manifest and channel ownership
 
@@ -94,24 +99,32 @@ in #74; the current baseline is an unmodified imported upstream `0.9.5` entry.
 
 ### Update behavior
 
-- **Direct Linux/Windows fork installs:** keep upstream channel behavior
-  (`stable` by default, opt-in `preview`, package-manager installs stay
-  package-manager managed), but `herdr update`, background checks, and remote
-  server provisioning read fork-owned manifests. Fork builds must not update
-  themselves from upstream `herdr.dev` manifests, which would replace the fork
-  binary with an upstream build.
+- **Direct Linux/Windows fork installs:** keep upstream channel commands and
+  package-manager boundaries, but `herdr update`, background checks, and remote
+  server provisioning read fork-owned manifests. New stable installs default to
+  `stable`; preview builds default to the `preview` update channel on every
+  platform unless `[update].channel` overrides it, so a directly installed
+  preview stays on preview. Fork builds must not update themselves from upstream
+  `herdr.dev` manifests, which would replace the fork binary with an upstream
+  build.
 - **Termux/Android:** retain the #68/#69/#71 platform policy. `herdr update`
   exits before network or channel work with
   `self-update is disabled for Android/Termux builds; update with the install script or package manager`;
   background update checks are disabled; changing the configured channel does
   not install or switch binaries. Update by rerunning the fork installer or by
   manual asset replacement.
-- **Installers:** `install.sh` is a stable-channel installer and reads
-  `distribution/latest.json`; its `HERDR_MANIFEST_URL` override is only a
-  transport/test override, not a channel switch. Fork-distributed Windows
-  installers use the same fork manifest defaults. Preview installs are
-  explicit; preview manifest assets are objects (`url` + `sha256`), so
-  installers must not reuse the stable-only string parser for them.
+- **Installers:** `install.sh` defaults to stable and reads
+  `distribution/latest.json`; `HERDR_CHANNEL=preview` or `--channel preview`
+  reads `distribution/preview.json`. It parses both canonical schemas (stable
+  flat string assets with top-level `sha256`; preview asset objects with `url`
+  + `sha256`), ignores nested `builds.*.assets`, validates any manifest
+  `channel` field, and fails on channel/schema mismatch. Unknown arguments,
+  invalid channels, and missing or invalid checksums fail before replacing an
+  existing binary. `HERDR_MANIFEST_URL` is only a transport/test override and
+  never selects or switches the channel. Fork-distributed Windows installers
+  (`.ps1` with `-Channel`/`HERDR_CHANNEL` and `.cmd` forwarding) follow the same
+  explicit-channel and schema-validation rules. No installer path silently
+  switches channels.
 
 ## Stable and preview invariants
 
