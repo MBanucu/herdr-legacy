@@ -72,7 +72,7 @@ History is replayed only when it matches the exact saved layout. History from a 
 
 ## Native agent session restore
 
-Some agents can resume their own conversation sessions. Herdr can use official integration-reported session references to restart supported agent panes after a Herdr server restart.
+Some agents can resume their own conversation sessions. Herdr can restart supported agent panes after a Herdr server restart using native session references from its built-in Freebuff discovery or a current official Herdr integration, or using a resume command the agent reported itself.
 
 Native agent session restore is enabled by default. Disable it with:
 
@@ -83,9 +83,11 @@ resume_agents_on_restore = false
 
 Herdr resumes panes whose native session reference comes from Herdr's built-in Freebuff discovery or a current official Herdr integration, and panes whose agent reported its own resume command. See [Add Herdr support to your agent](/docs/add-herdr-support/).
 
+Freebuff needs no integration for discovery or restore: Herdr resolves and stores the active chat natively, and the restored id stays provisional until live Freebuff evidence confirms or replaces it. After `/new` or its aliases, Herdr clears the old session until a new chat appears, so restoring during that window starts a shell instead of resuming the old chat. See [Freebuff](/docs/integrations/#freebuff) and [Android and Termux](/docs/android-termux/) for the full model and Termux's best-effort discovery behavior.
+
 After a client attaches and provides terminal size and theme context, Herdr resumes eligible restored agent panes across workspaces and tabs without waiting for each pane to be focused.
 
-Native session restore requires these Herdr integration versions or newer:
+For integration-backed agents, native session restore requires these Herdr integration versions or newer; Freebuff needs no integration:
 
 | Agent | Minimum Herdr integration version | Resume command |
 | --- | --- | --- |

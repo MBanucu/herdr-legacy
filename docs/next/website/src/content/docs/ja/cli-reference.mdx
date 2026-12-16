@@ -283,7 +283,7 @@ herdr pane release-agent <pane_id> \
 
 `--` の後の引数は、サーバー再起動後にこのセッションを再開するために Herdr が実行するコマンドです。最初の引数は `PATH` 上の単純なコマンド名でなければならず、どの引数にもアポストロフィを含めることはできません。
 
-公式インテグレーションがネイティブセッション参照を報告している場合、`pane get`、`pane list`、`agent get`、`agent list` は読み取り専用の `agent_session` オブジェクトを含みます。ネイティブセッション参照が保存されていない場合、このフィールドは省略されます。
+Herdr に組み込まれた Freebuff 検出または公式 Herdr インテグレーションからの保存済みネイティブセッション参照がある場合、`pane get`、`pane list`、`agent get`、`agent list` は読み取り専用の `agent_session` オブジェクトを含みます。ネイティブセッション参照が保存されていない場合、このフィールドは省略されます。
 
 これらのコマンドは、ペインを制御しているフォアグラウンドプロセスの cwd を解決できる場合に `foreground_cwd` を含みます。既存の `cwd` フィールドは、ラベルと follow-cwd 挙動に使われるペイン/ワークスペースの cwd のままです。
 
@@ -419,6 +419,8 @@ herdr integration uninstall cursor
 herdr integration uninstall freebuff
 herdr integration status [--outdated-only]
 ```
+
+`freebuff` は任意の互換空操作です。Freebuff の検出、セッション識別、復元はこれなしで動作します。[インテグレーション](/ja/docs/integrations/#freebuff)を参照してください。
 
 ## プラグイン
 
