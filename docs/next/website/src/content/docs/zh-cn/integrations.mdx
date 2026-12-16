@@ -61,11 +61,11 @@ Herdr 对 Linux/macOS 上的集成配置和所有平台的新文件使用原子�
 
 ## Herdr 如何使用集成
 
-每个集成都会告诉 Herdr 智能体当前所在的会话,这样 Herdr 就能在服务器重启后恢复它。用 `[session] resume_agents_on_restore = false` 可以关闭。
+大多数集成会告诉 Herdr 智能体当前所在的会话,这样 Herdr 就能在服务器重启后恢复它；Freebuff 的会话发现内置于 Herdr,无需集成。用 `[session] resume_agents_on_restore = false` 可以关闭。
 
 Pi、OMP、Kimi Code CLI、OpenCode、Kilo Code CLI 和 MastraCode 的集成还会上报智能体的状态。在它们上报期间,Herdr 使用这些上报,而不是读取屏幕。其他集成则把状态交给屏幕检测。
 
-原生会话恢复需要最新的 Herdr 集成: Pi 集成版本 `2`、OMP 版本 `3`、Claude Code 版本 `6`、Codex 版本 `5`、GitHub Copilot CLI 版本 `2`、Devin CLI 版本 `2`、Droid 版本 `2`、Kimi Code CLI 版本 `3`、Qoder CLI 版本 `2`、Qwen Code 版本 `1`、Letta Code 版本 `1`、Cursor Agent CLI 版本 `1`、Grok CLI 版本 `2`、OpenCode 版本 `5`、Kilo Code CLI 版本 `1`、Hermes Agent 版本 `5`、MastraCode 版本 `1`、Antigravity CLI 版本 `1`、Freebuff 版本 `1`。用 `herdr integration status` 查看已安装版本。
+原生会话恢复需要最新的 Herdr 集成: Pi 集成版本 `2`、OMP 版本 `3`、Claude Code 版本 `6`、Codex 版本 `5`、GitHub Copilot CLI 版本 `2`、Devin CLI 版本 `2`、Droid 版本 `2`、Kimi Code CLI 版本 `3`、Qoder CLI 版本 `2`、Qwen Code 版本 `1`、Letta Code 版本 `1`、Cursor Agent CLI 版本 `1`、Grok CLI 版本 `2`、OpenCode 版本 `5`、Kilo Code CLI 版本 `1`、Hermes Agent 版本 `5`、MastraCode 版本 `1`、Antigravity CLI 版本 `1`。Freebuff 使用内置的原生会话发现,不需要集成。用 `herdr integration status` 查看已安装版本。
 
 ## 集成你自己的智能体
 
@@ -335,23 +335,25 @@ Grok 发出会话启动事件后,Herdr 可以用上报的会话 id 通过 `grok 
 
 ## Freebuff
 
-安装 Freebuff 集成:
+Freebuff 的会话身份内置于 Herdr。Herdr 从 Freebuff 的前台进程和项目日志解析当前聊天,并在服务器重启后用 `freebuff --continue <id>` 恢复窗格。不需要安装集成,Herdr 之外的 Freebuff 独立使用也不受影响。
+
+为兼容现有安装保留了一个可选的兼容集成:
 
 ```bash
 herdr integration install freebuff
 ```
 
-Herdr 会把内置的会话上报模块写入:
+它会将已弃用的空操作模块写入:
 
 ```text
 ~/.agents/herdr-freebuff/herdr-agent-state.ts
 ```
 
-Freebuff 启动时会从 `~/.agents` 加载本地智能体模块,因此该上报器无需钩子或修改 Freebuff 配置即可在 Freebuff 进程内运行。它不会改动 `~/.agents` 中的其他文件,也不会读取或修改 Freebuff 凭据。模块会监视 Freebuff 自己的聊天日志以找到当前聊天 ID,并通过本地 Herdr socket 上报该会话身份,让 Herdr 用 `freebuff --continue <id>` 恢复窗格。Freebuff 的 `idle`、`working` 和 `blocked` 状态仍由 Herdr 的屏幕清单原生检测决定;上报器只上报会话身份。
+早期版本的模块会监视 Freebuff 聊天日志并通过本地 Herdr socket 上报会话 ID。该发现逻辑现在由 Herdr 服务器负责,因此当前模块不会读取日志、检查进程或连接 socket。Herdr 仍会把旧版上报器的报告作为可选提示接受,但原生发现拥有权威,会忽略冲突或 `/new` 待处理期间的提示。该模块不会改动 `~/.agents` 中的其他文件,也不会读取或修改 Freebuff 凭据。
 
-在 Herdr 外部运行时该上报器不执行任何操作,本地 socket 不可用时会静默失败。安装或更新集成后请重启 Freebuff 以加载该模块。可用性检查会查找 `PATH` 上的 `freebuff` 命令或 Freebuff 的配置布局（`FREEBUFF_CONFIG_DIR` 必须是绝对路径,否则使用 `~/.config/manicode`）。卸载只移除 Herdr 管理的上报器文件以及空的 `~/.agents/herdr-freebuff` 目录。
+该兼容模块在 Herdr 内外都是空操作,也不会连接 Herdr socket。如果运行中的 Freebuff 进程已加载旧版上报器,请在重新安装集成后重启 Freebuff 以卸载它。原生发现和恢复无需重新安装或重启 Freebuff 即可工作;重新安装会用空操作版本替换旧上报器文件,卸载只移除 Herdr 管理的文件和空的 `~/.agents/herdr-freebuff` 目录。可用性检查会查找 `PATH` 上的 `freebuff` 命令或 Freebuff 的配置布局（`FREEBUFF_CONFIG_DIR` 必须是绝对路径,否则使用 `~/.config/manicode`）。
 
-Freebuff 的 `idle`、`working` 和 `blocked` 状态来自原生屏幕检测。已验证的 `working` 屏幕包括启动中、实时状态行和连接重试警告；已验证的 `blocked` 屏幕包括向用户提问、仓库信任确认、登录/认证错误和会话接管提示。工具或计划审批、运行中会话过期以及更新/重启对话框尚未分类，因此意外提示可能回退为 `idle`；回复前请检查窗格。Herdr 能识别原生二进制、`node`/`bun` 包装的脚本、已知的 `node_modules/freebuff` 入口，以及 `npx`、`npm exec`、`bunx`、`pnpm dlx`/`exec` 和 `yarn dlx`/`exec` 启动器；如果宿主可见的包装器隐藏了进程，请设置 `HERDR_AGENT=freebuff`。执行 `/new` 或其别名后，Herdr 会清除上一会话，直到新的聊天日志出现，因此在该窗口内停止会恢复普通 shell，而不是重新启动旧聊天的 `--continue`。
+Freebuff 的 `idle`、`working` 和 `blocked` 状态来自原生屏幕检测。已验证的 `working` 屏幕包括启动中、实时状态行和连接重试警告；已验证的 `blocked` 屏幕包括向用户提问、仓库信任确认、登录/认证错误和会话接管提示。工具或计划审批、运行中会话过期以及更新/重启对话框尚未分类，因此意外提示可能回退为 `idle`；回复前请检查窗格。Herdr 能识别原生二进制、`node`/`bun` 包装的脚本、已知的 `node_modules/freebuff` 入口，以及 `npx`、`npm exec`、`bunx`、`pnpm dlx`/`exec` 和 `yarn dlx`/`exec` 启动器；如果宿主可见的包装器隐藏了进程，请设置 `HERDR_AGENT=freebuff`。执行 `/new` 或其别名后，Herdr 会清除上一会话，直到新的聊天日志出现，因此在该窗口内停止会恢复普通 shell，而不是重新启动旧聊天的 `--continue`。如果 Freebuff 输出 OSC 7501 状态报告，Herdr 仅将其用于智能体状态；OSC 7501 永远不会携带聊天 ID。
 
 ## 自定义状态标签
 

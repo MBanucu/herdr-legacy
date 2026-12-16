@@ -324,7 +324,7 @@ const GROK_INTEGRATION_VERSION: u32 = 3;
 const FREEBUFF_AGENT_DIR_NAME: &str = "herdr-freebuff";
 const FREEBUFF_AGENT_STATE_INSTALL_NAME: &str = "herdr-agent-state.ts";
 const FREEBUFF_AGENT_STATE_ASSET: &str = include_str!("assets/freebuff/herdr-agent-state.ts");
-const FREEBUFF_INTEGRATION_VERSION: u32 = 1;
+const FREEBUFF_INTEGRATION_VERSION: u32 = 2;
 
 pub(crate) const INSTALL_WARNING_PREFIX: &str = "warning:";
 
