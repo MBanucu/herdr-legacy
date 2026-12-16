@@ -1971,11 +1971,11 @@ mod tests {
 
         let relative_probe = FixtureProbe::missing_cwd()
             .with_pid_cwd(100, Some(PathBuf::from("relative")))
-            .with_pid_cwd(101, Some(PathBuf::from("/native")));
+            .with_pid_cwd(101, Some(native_cwd.clone()));
         let cwd = freebuff_cwd_with(&job, Some(100), |pid| relative_probe.process_cwd(pid));
         assert_eq!(
             cwd.as_deref(),
-            Some(Path::new("/native")),
+            Some(native_cwd.as_path()),
             "relative agent cwd must fall through to the next foreground process"
         );
     }
