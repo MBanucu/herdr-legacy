@@ -338,6 +338,11 @@ def validate_catalog(
                 f"{manifest_path}: published version {manifest['version']} is lower than bundled "
                 f"{bundled_manifest['version']} in {bundled_path}"
             )
+        if cmp > 0:
+            raise CheckError(
+                f"{manifest_path}: published version {manifest['version']} is higher than bundled "
+                f"{bundled_manifest['version']} in {bundled_path}"
+            )
         if cmp == 0 and manifest_path.read_text(encoding="utf-8") != bundled_path.read_text(encoding="utf-8"):
             raise CheckError(
                 f"{manifest_path}: same version as bundled {bundled_manifest['version']} but content differs"
