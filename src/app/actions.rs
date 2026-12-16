@@ -4087,7 +4087,7 @@ mod tests {
     }
 
     #[test]
-    fn freebuff_reporter_session_refreshes_identity_without_overriding_screen_state() {
+    fn freebuff_reporter_hint_corroborates_native_identity_without_overriding_screen_state() {
         let mut state = app_with_workspaces(&["active"]);
         let (pane_id, terminal_id) = first_pane_terminal(&state);
         state.handle_app_event(AppEvent::AgentProcessDetected {
@@ -4106,6 +4106,7 @@ mod tests {
         });
 
         let first = crate::agent_resume::AgentSessionRef::id("2026-12-15T03-35-05.448Z").unwrap();
+        // A reporter report before native resolution cannot establish identity.
         state.handle_app_event(AppEvent::AgentSessionReported {
             pane_id,
             source: "herdr:freebuff".into(),
@@ -4113,6 +4114,15 @@ mod tests {
             seq: Some(1),
             session_ref: Some(first.clone()),
             session_start_source: Some("startup".into()),
+        });
+        let terminal = state.terminals.get(&terminal_id).unwrap();
+        assert_eq!(terminal.state, AgentState::Idle);
+        assert!(terminal.hook_authority.is_none());
+        assert!(terminal.persisted_agent_session.is_none());
+
+        let _ = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(first.clone()),
         });
         let terminal = state.terminals.get(&terminal_id).unwrap();
         assert_eq!(terminal.state, AgentState::Idle);
@@ -4136,6 +4146,8 @@ mod tests {
             observed_at: Instant::now(),
         });
         let next = crate::agent_resume::AgentSessionRef::id("2026-12-15T04-00-00.000Z").unwrap();
+        // A conflicting reporter hint cannot switch the native chat id or
+        // change screen-derived state.
         state.handle_app_event(AppEvent::AgentSessionReported {
             pane_id,
             source: "herdr:freebuff".into(),
@@ -4143,6 +4155,21 @@ mod tests {
             seq: Some(2),
             session_ref: Some(next.clone()),
             session_start_source: Some("new".into()),
+        });
+        let terminal = state.terminals.get(&terminal_id).unwrap();
+        assert_eq!(terminal.state, AgentState::Working);
+        assert!(terminal.hook_authority.is_none());
+        assert_eq!(
+            terminal
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some(first.value.as_str())
+        );
+
+        let _ = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(next.clone()),
         });
         state.handle_app_event(AppEvent::HookStateReported {
             pane_id,
@@ -4165,6 +4192,208 @@ mod tests {
             )),
             Some(("herdr:freebuff", "freebuff", next.value.as_str()))
         );
+    }
+
+    #[test]
+    fn restored_freebuff_session_is_provisional_and_pending_new_suppresses_reporter_hints_and_snapshot(
+    ) {
+        let mut state = app_with_workspaces(&["one"]);
+        let (pane_id, terminal_id) = first_pane_terminal(&state);
+        state.handle_app_event(AppEvent::AgentProcessDetected {
+            pane_id,
+            agent: Agent::Freebuff,
+            observed_at: Instant::now(),
+        });
+        state.handle_app_event(AppEvent::StateChanged {
+            pane_id,
+            agent: Some(Agent::Freebuff),
+            state: AgentState::Idle,
+            visible_blocker: false,
+            visible_working: false,
+            process_exited: false,
+            observed_at: Instant::now(),
+        });
+        let restored = crate::agent_resume::AgentSessionRef::id("restored-chat").unwrap();
+        let conflict = crate::agent_resume::AgentSessionRef::id("conflict-chat").unwrap();
+        let native = crate::agent_resume::AgentSessionRef::id("native-chat").unwrap();
+        state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .set_persisted_agent_session(crate::agent_resume::PersistedAgentSession {
+                source: "herdr:freebuff".into(),
+                agent: "freebuff".into(),
+                session_ref: restored.clone(),
+            });
+        state.session_dirty = false;
+
+        let snapshot = crate::persist::capture(
+            &state.workspaces,
+            &state.terminals,
+            &crate::terminal::TerminalRuntimeRegistry::new(),
+            state.active,
+            state.selected,
+        );
+        assert_eq!(
+            snapshot.workspaces[0].tabs[0].panes[&pane_id.raw()]
+                .agent_session
+                .as_ref()
+                .map(|session| session.value.as_str()),
+            Some(restored.value.as_str())
+        );
+
+        let updates = state.handle_app_event(AppEvent::AgentSessionReported {
+            pane_id,
+            source: "herdr:freebuff".into(),
+            agent_label: "freebuff".into(),
+            seq: Some(1),
+            session_ref: Some(conflict.clone()),
+            session_start_source: Some("new".into()),
+        });
+        assert!(updates.is_empty());
+        assert!(!state.session_dirty);
+        assert_eq!(
+            state.terminals[&terminal_id]
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some(restored.value.as_str())
+        );
+
+        let _ = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(native.clone()),
+        });
+        assert!(state.session_dirty);
+        let snapshot = crate::persist::capture(
+            &state.workspaces,
+            &state.terminals,
+            &crate::terminal::TerminalRuntimeRegistry::new(),
+            state.active,
+            state.selected,
+        );
+        assert_eq!(
+            snapshot.workspaces[0].tabs[0].panes[&pane_id.raw()]
+                .agent_session
+                .as_ref()
+                .map(|session| session.value.as_str()),
+            Some(native.value.as_str())
+        );
+
+        // A native /new clear removes the identity and blocks reporter hints
+        // from repopulating it in state or in the persisted snapshot.
+        let _ = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: None,
+        });
+        state.session_dirty = false;
+        let updates = state.handle_app_event(AppEvent::AgentSessionReported {
+            pane_id,
+            source: "herdr:freebuff".into(),
+            agent_label: "freebuff".into(),
+            seq: Some(2),
+            session_ref: Some(restored.clone()),
+            session_start_source: Some("new".into()),
+        });
+        assert!(updates.is_empty());
+        assert!(!state.session_dirty);
+        assert!(state.terminals[&terminal_id]
+            .persisted_agent_session
+            .is_none());
+        let snapshot = crate::persist::capture(
+            &state.workspaces,
+            &state.terminals,
+            &crate::terminal::TerminalRuntimeRegistry::new(),
+            state.active,
+            state.selected,
+        );
+        assert!(snapshot.workspaces[0].tabs[0].panes[&pane_id.raw()]
+            .agent_session
+            .is_none());
+    }
+
+    #[test]
+    fn freebuff_program_status_event_is_state_only_for_chat_identity() {
+        let mut state = app_with_workspaces(&["one"]);
+        let (pane_id, terminal_id) = first_pane_terminal(&state);
+        state.handle_app_event(AppEvent::AgentProcessDetected {
+            pane_id,
+            agent: Agent::Freebuff,
+            observed_at: Instant::now(),
+        });
+        state.handle_app_event(AppEvent::StateChanged {
+            pane_id,
+            agent: Some(Agent::Freebuff),
+            state: AgentState::Idle,
+            visible_blocker: false,
+            visible_working: false,
+            process_exited: false,
+            observed_at: Instant::now(),
+        });
+        let chat = crate::agent_resume::AgentSessionRef::id("chat-a").unwrap();
+        let conflict = crate::agent_resume::AgentSessionRef::id("chat-b").unwrap();
+        let _ = state.handle_app_event(AppEvent::NativeFreebuffSessionResolved {
+            pane_id,
+            session_ref: Some(chat.clone()),
+        });
+        state.session_dirty = false;
+        let now = Instant::now();
+
+        let _ = state.handle_app_event(AppEvent::ProgramStatusChanged {
+            pane_id,
+            status: Some(crate::detect::ProgramStatus {
+                state: AgentState::Working,
+                agent: Some(Agent::Freebuff),
+            }),
+            observed_at: now,
+        });
+        {
+            let terminal = &state.terminals[&terminal_id];
+            assert_eq!(terminal.state, AgentState::Working);
+            assert!(terminal.hook_authority.is_none());
+            assert_eq!(
+                terminal
+                    .persisted_agent_session
+                    .as_ref()
+                    .map(|session| session.session_ref.value.as_str()),
+                Some(chat.value.as_str())
+            );
+        }
+        assert!(!state.session_dirty);
+
+        state.handle_app_event(AppEvent::AgentSessionReported {
+            pane_id,
+            source: "herdr:freebuff".into(),
+            agent_label: "freebuff".into(),
+            seq: Some(1),
+            session_ref: Some(conflict),
+            session_start_source: Some("new".into()),
+        });
+        assert_eq!(
+            state.terminals[&terminal_id]
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some(chat.value.as_str())
+        );
+        assert!(!state.session_dirty);
+
+        let _ = state.handle_app_event(AppEvent::ProgramStatusChanged {
+            pane_id,
+            status: None,
+            observed_at: now + std::time::Duration::from_millis(1),
+        });
+        let terminal = &state.terminals[&terminal_id];
+        assert!(terminal.hook_authority.is_none());
+        assert_eq!(
+            terminal
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some(chat.value.as_str()),
+            "clearing OSC 7501 status must not clear Freebuff chat identity"
+        );
+        assert!(!state.session_dirty);
     }
 
     #[test]
