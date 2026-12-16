@@ -633,13 +633,18 @@ fn main() -> io::Result<()> {
         println!("       herdr integration <subcommand> ...");
         println!();
         println!("Common commands:");
+        let update_description = if crate::platform::self_update_disabled_message().is_some() {
+            "Self-update is disabled on this platform; update using the install script"
+        } else {
+            "Download and install the latest version"
+        };
         for (command, description) in [
             ("herdr", "Launch or attach to the persistent session"),
             (
                 "herdr status [server|client]",
                 "Show local client and running server status",
             ),
-            ("herdr update", "Download and install the latest version"),
+            ("herdr update", update_description),
             ("herdr completion zsh", "Generate shell completions for zsh"),
             (
                 "herdr server stop",

@@ -4,7 +4,9 @@ Status: accepted
 Issue: #67 (epic #58)
 Implementation: #68 moved Android shell, path, temp/socket, update, and
 service-monitor policy into `src/platform/android.rs` and removed Android target
-branches from core modules.
+branches from core modules. #69 added explicit capability outcomes and
+fallbacks for shell/path selection, process/session inspection, open-file
+inspection, PTY launch, WSL runtime probing, and self-update/background checks.
 
 ## Decision
 
@@ -45,12 +47,13 @@ Android overrides behind the provider boundary.
 
 | Capability | Contract | Native Termux outcome | Owner |
 | --- | --- | --- | --- |
+| Shell, paths, PTY, process/open-file inspection, OS services, and self-update hooks | Core consumers read platform capability/policy values instead of target checks. Runtime environment probing is expressible only as a capability policy selector (for example WSL detection is disabled on Android). | `src/platform/android.rs` declares `Supported`/`BestEffort`/`Disabled` outcomes for Termux; a Linux binary in proot receives the ordinary Linux policy and `Supported` open-file inspection. | `src/platform/mod.rs` dispatcher plus provider modules. |
 | Pane and command shell | Shell resolution order is configured `default_shell`, then non-empty `$SHELL`, then platform default. Detached custom commands, custom-command PTYs, and scrollback editor use the platform command shell. | Default pane/command shell is `/data/data/com.termux/files/usr/bin/sh`. Explicit config/`$SHELL` wins. | Android provider supplies default/command shell; shared Unix owns quoting and argv construction. |
-| Config, state, and data directories | `XDG_CONFIG_HOME`/`XDG_STATE_HOME` win; otherwise `$HOME/.config/herdr` and `$HOME/.local/state/herdr`; sessions and sockets live under the config directory; `HERDR_CONFIG_PATH` still overrides the config file. | Same shared Unix resolution using Termux `HOME`. No Android-specific path constant. | Shared Unix/config I/O; no Android branch. |
-| PTY and terminal | Unix PTY backend plus vendored libghostty terminal. Core launches explicit shell/argv and consumes shared Unix resize, signal, and grid behavior. | Bionic libghostty built through the Android NDK/libc description; shared Unix PTY behavior. | Shared Unix PTY; build-time Android support in `crates/ghostty-vt/build.rs`. |
-| Process and foreground-job inspection | Platform returns foreground jobs from procfs (`stat`, process group, `tty` foreground group, bounded task/children walk), cwd, argv, start token, live pane process group, available shell, session process IDs, and signal helpers. | Shared Linux `/proc` implementation. Same-UID procfs facts are required for process-based agent/foreground detection; if unreadable, the probe degrades without panic or mis-attribution. | Shared Linux procfs; Android provider declares availability if #69 adds explicit flags. |
-| Process open-file inspection | `process_open_file_paths` is best-effort `/proc/<pid>/fd` enumeration: unreadable descriptors and non-path targets are skipped, and pid 0 or unreadable directories return empty. Never an error and never required for a session to work. | Best-effort. Freebuff discovery must continue through PID/project-log evidence when open-fd evidence is empty. `environ`/`cmdline` reads are likewise optional facts. | Shared Linux; optional capability, no Android special case in core. |
-| Self-update | Manual `herdr update` and startup `auto_update` follow a platform update policy. Disabled means fail explicitly before network/channel work and skip background checks entirely. | Disabled: `self_update` returns an explicit error (currently pointing at the `herdr-termux` installer); `auto_update` returns before logging, fake-version handling, network access, or update-ready events. Users update out-of-band via the installer/package manager. | Android provider supplies update policy; `src/update.rs` consumes it. |
+| Config, state, and data directories | `XDG_CONFIG_HOME`/`XDG_STATE_HOME` win; otherwise `$HOME/.config/herdr` and `$HOME/.local/state/herdr`; sessions and sockets live under the config directory; `HERDR_CONFIG_PATH` still overrides the config file. | Same shared Unix resolution using Termux `HOME`. No Android-specific path constant; the `AppPathPolicy` hook declares XDG and home fallback support. | Shared Unix/config I/O; no Android branch. |
+| PTY and terminal | Unix PTY backend plus vendored libghostty terminal. Core launches explicit shell/argv and consumes shared Unix resize, signal, and grid behavior; pane launch checks the platform PTY capability and fails cleanly when disabled. | Bionic libghostty built through the Android NDK/libc description; shared Unix PTY behavior (`Supported`). | Shared Unix PTY; build-time Android support in `crates/ghostty-vt/build.rs`. |
+| Process and foreground-job inspection | Platform returns foreground jobs from procfs (`stat`, process group, `tty` foreground group, bounded task/children walk), cwd, argv, start token, live pane process group, available shell, session process IDs, and signal helpers. | Shared Linux `/proc` implementation. Same-UID procfs facts are required for process-based agent/foreground detection; if unreadable, the probe degrades without panic or mis-attribution. Android provider declares `BestEffort`; #69 gates probes through the capability and tests empty/unusable procfs fallback. | Shared Linux procfs; Android provider declares the capability outcome. |
+| Process open-file inspection | `process_open_file_paths` is best-effort `/proc/<pid>/fd` enumeration: unreadable descriptors and non-path targets are skipped, and pid 0 or unreadable directories return empty. Never an error and never required for a session to work. | Best-effort (`BestEffort` on Android, `Supported` on Linux, `Disabled` on macOS/Windows). Freebuff discovery skips fd probes when disabled and continues through PID/project-log evidence when open-fd evidence is empty. `environ`/`cmdline` reads are likewise optional facts. | Shared Linux; `freebuff_session` consumes the capability and uses the project-scan fallback. |
+| Self-update | Manual `herdr update` and startup `auto_update` follow a platform update policy. Disabled means fail explicitly before network/channel work and skip background checks entirely. | Disabled: `self_update` returns an explicit error pointing at the install-script/package-manager update flow; `auto_update` returns before logging, fake-version handling, network access, or update-ready events. CLI help and `channel set` guidance surface the limitation. Users update out-of-band via the installer/package manager. | Android provider supplies update policy; `src/update.rs`, app scheduling, and CLI consumers use it. |
 | OS services and server lifecycle | Shared Unix supports direct detached daemon startup via `setsid` and `getsid` detached-server identity. Platform service monitors may return `None` when the host has no supported service manager. | Detached server supported by shared Unix. No logind system D-Bus power or shutdown monitor; both monitors are disabled/`None`. No launchd/systemd unit integration. | Android provider returns disabled service handles; logind adapters are Linux-only. |
 | SSH and remote bridge | Shared Unix owns SSH transport, remote bridge, control sockets, and SSH-agent helpers. Platform supplies SSH config paths, multiplexing policy, and temp/socket path policy. | System SSH config is `/data/data/com.termux/files/usr/etc/ssh/ssh_config`; SSH multiplexing is disabled because OpenSSH `%C` expansion plus staging suffix exceeds the Unix socket path limit; `/tmp` is never used as a fallback base; remote bridge endpoint stays in the private temp directory and reports an overlong path instead of choosing `/tmp`. Remote bridge idle timeout capability is advertised. | Shared Unix transport plus Android path/socket policy. |
 | Clipboard | Shared Linux helper commands are best-effort with a bounded timeout; missing helpers return `false`/`None`. | Degraded; no guaranteed clipboard helper in Termux. | Shared Linux helper path; no Android branch. |
@@ -111,11 +114,11 @@ Self-update and background update checks are intentionally disabled for the
 Android target. `herdr update` fails explicitly with no network or channel
 mutation, and startup does not check for updates, save release notes, or emit
 update-ready events. Updates are installed out-of-band (installer/package
-manager). The current error message names the `herdr-termux` installer; #69/#71
-must align that wording with the documented install/update flow without
-re-enabling in-app self-update. Re-enabling Android self-update requires a
-documented atomic replacement path compatible with Termux/bionic and tests, and
-is not in scope here.
+manager). #69 aligned the error/help/channel guidance to the install-script or
+package-manager update flow without re-enabling in-app self-update; #71 will
+document that flow. Re-enabling Android self-update requires a documented atomic
+replacement path compatible with Termux/bionic and tests, and is not in scope
+here.
 
 ## Existing Android branches and changes inventory
 
@@ -150,11 +153,17 @@ is not in scope here.
    `update.rs`, and platform tests, made Android return disabled service
    monitors explicitly, and removed core Android target branches while
    preserving non-Android behavior.
-2. **#69 — capability-gated behavior.** Implement the capability outcomes above
-   for shells, paths, procfs open-file/process degradation, PTY, self-update,
-   and OS services; ensure Freebuff discovery works when open-fd inspection is
-   empty; add pure unit tests for capability selection/fallback on all targets;
-   keep runtime environment checks out of policy.
+2. **#69 — capability-gated behavior (implemented).** Added
+   `CapabilitySupport` outcomes (`Supported`/`BestEffort`/`Disabled`) for
+   process/session inspection, open-file inspection, PTY launch, app paths, host
+   monitors, self-update/background checks, and WSL probing. Core/consumers
+   (config paths, pane PTY launch, update scheduling/CLI guidance, Freebuff
+   discovery, Linux-family procfs probes) consume the platform policy instead of
+   Android conditionals. Freebuff discovery skips disabled open-fd probes and
+   falls back to project-log PID scanning; procfs probes degrade to `None`/empty
+   on missing or unusable procfs. Added cross-target capability/fallback tests
+   and Linux-family procfs fallback tests; no runtime Termux/proot sniffing was
+   added.
 3. **#70 — portable-pty patch tracking.** Record the Android shell fallback as a
    documented fork patch with index entry and verification, or land an upstream
    fix and remove the local patch.
