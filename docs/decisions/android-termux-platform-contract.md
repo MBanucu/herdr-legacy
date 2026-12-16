@@ -7,6 +7,7 @@ service-monitor policy into `src/platform/android.rs` and removed Android target
 branches from core modules. #69 added explicit capability outcomes and
 fallbacks for shell/path selection, process/session inspection, open-file
 inspection, PTY launch, WSL runtime probing, and self-update/background checks.
+#70 records the portable-pty Android shell fallback as an indexed fork patch.
 
 ## Decision
 
@@ -33,7 +34,7 @@ receive Termux path policy.
 
 | Environment | Status | Assumptions and limitations |
 | --- | --- | --- |
-| Native Termux on Android, `aarch64-linux-android` | Supported | Shipped fork artifact. Android API 24+/bionic, NDK r28c build, Termux prefix `/data/data/com.termux/files/usr`, Termux `HOME` with XDG overrides honored. Shell defaults are Termux `sh`; portable-pty has its own fallback. No self-update or background update checks, no logind power/shutdown monitor, no SSH multiplexing, no `/tmp` fallback. Process facts depend on readable same-UID procfs; open-file/env/cmdline facts are best-effort. Clipboard requires an external helper and otherwise no-ops. Android/Termux process suspension and wake locks are outside Herdr's control. |
+| Native Termux on Android, `aarch64-linux-android` | Supported | Shipped fork artifact. Android API 24+/bionic, NDK r28c build, Termux prefix `/data/data/com.termux/files/usr`, Termux `HOME` with XDG overrides honored. Shell defaults are Termux `sh`; portable-pty's Android fallback is tracked as patch 0005. No self-update or background update checks, no logind power/shutdown monitor, no SSH multiplexing, no `/tmp` fallback. Process facts depend on readable same-UID procfs; open-file/env/cmdline facts are best-effort. Clipboard requires an external helper and otherwise no-ops. Android/Termux process suspension and wake locks are outside Herdr's control. |
 | Linux aarch64 glibc/musl binary in a proot distribution (for example proot-distro Debian/Ubuntu) | Not an Android target; ordinary Linux behavior | May run where Linux userland/binary compatibility exists, but is not tested or supported by the Termux contract. Uses Linux policy: `/bin/sh`, `/etc/ssh/ssh_config`, `/tmp` fallback, SSH multiplexing enabled, and normal Linux/package self-update policy. Must not be classified as native Termux. |
 | Other Android terminal/shell environments (non-Termux terminal apps, adb shell, system shells) | Unsupported | The Android build assumes the Termux prefix. Core default pane/command shell is the Termux `sh` path; there is no `/system/bin/sh` fallback in core shell selection. Explicit config/`SHELL` overrides are best-effort only. |
 | Non-aarch64 Termux (armv7, i686, x86_64) | Unsupported distribution | The installer rejects non-aarch64 Termux. `crates/ghostty-vt/build.rs` contains an x86_64 Android Zig target mapping for build configuration, but only `herdr-termux-aarch64` is built, published, installed, and supported. |
@@ -102,11 +103,13 @@ a concrete shell to portable-pty; login-shell mode also sets `SHELL` explicitly.
 The vendor fallback is only a safety net and must not become the primary source
 of core shell policy.
 
-Disposition (#70): keep the behavior while core passes an explicit shell, but
-track it either as a documented fork patch under `vendor/patches/portable-pty/`
-with an entry in `vendor/portable-pty.patches.md` (rationale, vendored base,
-touched files, verification, removal condition) or as an upstreamable fix whose
-landing removes the local patch. No untracked vendor divergence is accepted.
+Disposition (#70, implemented): keep the behavior while core passes an explicit
+shell, tracked as
+`vendor/patches/portable-pty/0005-android-termux-shell-fallback.patch` with an
+entry in `vendor/portable-pty.patches.md` (rationale, vendored base, touched
+files, verification, removal condition). Upstream `wezterm` main still uses only
+the passwd lookup, so no upstream fix is available yet. No untracked vendor
+divergence is accepted.
 
 ## Self-update decision
 
@@ -135,7 +138,7 @@ here.
 | `src/pane.rs` production `default_pane_shell` | Uses `crate::platform::DEFAULT_PANE_SHELL`; no Android target branch. | Shared consumer. | Keep. |
 | `src/platform/android.rs` provider contract test | Asserts the Termux default shell uses the Termux prefix and policy disables host services. | Platform-owned provider test. | Added in #68; core `pane.rs` Android test removed. |
 | `src/platform/mod.rs` tests `detached_custom_command_preserves_unix_login_shell_flag`, `pane_custom_command_builder_preserves_unix_shell_flag`; `src/platform/linux.rs` scrollback test | Tests select the expected shell through `platform::command_shell()`. | Platform-owned test expectation. | Updated in #68. |
-| `vendor/portable-pty/src/cmdbuilder.rs::get_shell` | Android fallback returns Termux `bash` if executable, else `/system/bin/sh`; not listed in `vendor/portable-pty.patches.md`. | Untracked vendor fork patch. | Track as indexed patch or upstream fix in #70 (see portable-pty decision). |
+| `vendor/portable-pty/src/cmdbuilder.rs::get_shell` | Android fallback returns Termux `bash` if executable, else `/system/bin/sh`; tracked by `0005-android-termux-shell-fallback.patch`. | Tracked vendor fork patch. | Done in #70: indexed in `vendor/portable-pty.patches.md` with rationale, removal condition, reverse-apply check, and Android branch tests (see portable-pty decision). |
 | `crates/ghostty-vt/build.rs` | Maps `aarch64-linux-android`/`x86_64-linux-android` to Zig API 24 targets; passes `LIBGHOSTTY_VT_ANDROID_LIBC` via `--libc`. | Build-time platform support. | Keep; document build contract in #71. x86_64 mapping does not imply supported distribution. |
 | `.github/workflows/termux-aarch64.yml` | Reusable NDK/API 24/Zig cross-build producing `herdr-aarch64-linux-android` artifact; verifies bionic/linker64 and 16 KiB page flags. | CI/build support. | Keep; review/align with #68/#71 as needed. |
 | `.github/workflows/termux-release.yml` | `termux-*` tag workflow publishing `herdr` and checksum. | CI/release support. | Keep or retire in release tooling if superseded; not a runtime branch. |
@@ -164,9 +167,14 @@ here.
    on missing or unusable procfs. Added cross-target capability/fallback tests
    and Linux-family procfs fallback tests; no runtime Termux/proot sniffing was
    added.
-3. **#70 — portable-pty patch tracking.** Record the Android shell fallback as a
-   documented fork patch with index entry and verification, or land an upstream
-   fix and remove the local patch.
+3. **#70 — portable-pty patch tracking (implemented).** Recorded the Android
+   shell fallback as indexed fork patch
+   `vendor/patches/portable-pty/0005-android-termux-shell-fallback.patch`.
+   `vendor/portable-pty.patches.md` documents its rationale, vendored base,
+   removal condition, and verification; `scripts.test_vendor_portable_pty`
+   checks index metadata and reverse-application, and the patch adds Android
+   shell-selection branch tests. Upstream `wezterm` main still uses only the
+   passwd shell lookup.
 4. **#71 — user documentation.** Document supported environments, installation,
    upgrade/uninstall, limitations (including disabled self-update), build
    commands, and a Termux verification checklist, consistent with Freebuff docs.
