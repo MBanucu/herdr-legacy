@@ -304,11 +304,7 @@ fn process_detection_mode() -> ProcessDetectionMode {
 }
 
 fn command_shell() -> &'static str {
-    if cfg!(target_os = "android") {
-        "/data/data/com.termux/files/usr/bin/sh"
-    } else {
-        "/bin/sh"
-    }
+    super::command_shell()
 }
 
 fn raw_command_argv(command: &str, flag: &str) -> Vec<std::ffi::OsString> {
