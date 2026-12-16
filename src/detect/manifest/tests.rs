@@ -1,5 +1,11 @@
 use super::*;
 
+// Bundled manifest schema validation and process identification stay here.
+// Agent-specific screen detection is validated live with the manifest
+// hot-reload smoke procedure in AGENTS.md ("Agent Detection Updates", using
+// the `herdr-throwaway-repro` skill); do not add captured or invented CLI
+// screen fixtures here. See docs/decisions/freebuff-detection-evidence.md.
+
 // Codex is only a registry key here; behavior tests supply synthetic rules.
 fn remote_manifest(version: &str, state: &str, contains: &str) -> String {
     format!(
@@ -908,297 +914,113 @@ contains = ["active"]
     assert!(parse_manifest(manifest).is_err());
 }
 
-fn freebuff_prompt_box(input: &str) -> String {
-    let inner_width = 117;
-    let rule = "─".repeat(inner_width);
-    let blank = format!("│{}│", " ".repeat(inner_width));
-    let pad = " ".repeat(inner_width.saturating_sub(2 + input.chars().count()));
-    format!("╭{rule}╮\n{blank}\n│  {input}{pad}│\n{blank}\n╰{rule}╯")
-}
-
-fn freebuff_footer(chat: &str) -> String {
-    format!(
-        " DeepSeek V4.1 Flash • High · /tmp/opencode/fb-sig/proj2 · /model to change · Chat: {chat}\n ← for history · ? for help"
-    )
-}
-
-fn freebuff_idle_screen() -> String {
-    format!(
-        "  ⎘ • 5s • △▽\n                                                                                                         ✕ End session\n{}\n{}",
-        freebuff_prompt_box("▍Enter a coding task or / for commands"),
-        freebuff_footer("New chat")
-    )
-}
-
-fn freebuff_startup_screen() -> String {
-    let rule = "─".repeat(117);
-    format!(
-        "  Drafting a short paragraph about a red fox.\n┌{rule}┐\n│ Starting your model session… Your message is saved.                                                                 │\n│ Esc: back to draft                                                                                                  │\n└{rule}┘\n{}",
-        freebuff_footer("New chat")
-    )
-}
-
-fn freebuff_working_screen(status_line: &str) -> String {
-    format!(
-        "  • Thinking\n  Reading notes.txt with the file reading tool.\n{status_line}\n{}\n{}",
-        freebuff_prompt_box("▍Add to the current task (/ for commands)"),
-        freebuff_footer("Red Fox Short Paragraph")
-    )
-}
-
-fn freebuff_working_with_stale_transcript_screen() -> String {
-    format!(
-        "   [01:56 AM]\n   Read the file notes.txt using your file reading tool, then tell me only the first line. Do not edit any files. ⎘\n\n  • Thinking\n  ▸ Thinking\n  Reading notes.txt with the file reading tool.\n  • Read notes.txt\n  approve plan\n  allow command? (y/n) [y/n] yes (y)\n  • 5s • △▽\n working...                                                                                                 3s   ■ Esc\n{}\n{}",
-        freebuff_prompt_box("▍Add to the current task (/ for commands)"),
-        freebuff_footer("Red Fox Short Paragraph")
-    )
-}
-
-fn freebuff_completed_screen() -> String {
-    format!(
-        "   [01:56 AM]\n   Read the file notes.txt using your file reading tool, then tell me only the first line. Do not edit any files. ⎘\n\n  • Thinking\n  ▸ Thinking\n  Reading notes.txt with the file reading tool.\n  • Read notes.txt\n  approve plan\n  allow command? (y/n) [y/n] yes (y)\n  • 5s • △▽\n  old thinking... 5s\n\n  alpha line one\n  ⎘ • 5s • △▽\n 15.8K (2%)                                                                                              ✕ End session\n{}\n{}",
-        freebuff_prompt_box("▍Enter a coding task or / for commands"),
-        freebuff_footer("Red Fox Short Paragraph")
-    )
-}
-
-fn freebuff_interrupted_screen() -> String {
-    format!(
-        "   [02:01 AM]\n   Write a 600-word detailed story about a lighthouse keeper and a storm at sea. Do not use any tools. ⎘\n\n  [response interrupted]\n                                                                                                             ⎘ • △▽\n 16.1K (2%)                                                                                              ✕ End session\n{}\n{}",
-        freebuff_prompt_box("▍Enter a coding task or / for commands"),
-        freebuff_footer("Red Fox Short Paragraph")
-    )
-}
-
-fn freebuff_expanded_ask_user_screen() -> String {
-    r#"  • Thinking
-   [02:01 AM]
-   Call the ask_user tool right now to ask me exactly one question titled Pick a color with two options Red and Blue. Do not answer it yourself; wait for my selection. ⎘
-
-                                                                                                                    2s
-╭────────────────────────────────────────────── Some questions for you ───────────────────────────────────────────────╮
-│                                                                                                              Close ✕│
-│                                                                                                                     │
-│▼ Pick a color                                                                                                       │
-│  ○ Red                                                                                                              │
-│  ○ Blue                                                                                                             │
-│  ○ Custom                                                                                                           │
-│                                                                                                                     │
-│╭──────────╮                                                                                                         │
-││  Submit  │    ↑↓ navigate • Enter select                                                                           │
-│╰──────────╯                                                                                                         │
-╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- DeepSeek V4.1 Flash • High · /tmp/opencode/fb-sig/proj2 · /model to change · Chat: Red Fox Short Paragraph
- ← for history · ? for help
-"#
-    .to_string()
-}
-
-fn freebuff_collapsed_ask_user_screen() -> String {
-    r#"  • Thinking
-   [02:01 AM]
-   Call the ask_user tool right now to ask me exactly one question titled Pick a color with two options Red and Blue. Do not answer it yourself; wait for my selection. ⎘
-
-                                                                                                                    2s
-╭────────────────────────────────────────────── Some questions for you ───────────────────────────────────────────────╮
-│                                                                                                              Close ✕│
-│                                                                                                                     │
-│▶ Pick a color                                                                                                       │
-│   ↳ "Red"                                                                                                           │
-│                                                                                                                     │
-│╭──────────╮                                                                                                         │
-││  Submit  │    ↑↓ navigate • Enter select                                                                           │
-│╰──────────╯                                                                                                         │
-╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- DeepSeek V4.1 Flash • High · /tmp/opencode/fb-sig/proj2 · /model to change · Chat: Red Fox Short Paragraph
- ← for history · ? for help
-"#
-    .to_string()
-}
-
-fn freebuff_stale_ask_user_transcript_idle_screen() -> String {
-    format!(
-        "╭────────────────────────────────────────────── Some questions for you ───────────────────────────────────────────────╮\n│                                                                                                              Close ✕│\n│                                                                                                                     │\n│▼ Pick a color                                                                                                       │\n│  ○ Red                                                                                                              │\n│  ○ Blue                                                                                                             │\n│                                                                                                                     │\n│╭──────────╮                                                                                                         │\n││  Submit  │    ↑↓ navigate • Enter select                                                                           │\n│╰──────────╯                                                                                                         │\n╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯\n                                                                                                         ✕ End session\n{}\n{}",
-        freebuff_prompt_box("▍Enter a coding task or / for commands"),
-        freebuff_footer("Red Fox Short Paragraph")
-    )
-}
-
-fn freebuff_logo() -> &'static str {
-    "                            ███████████                        ██                 ▄████  ▄██\n                            ███▀▀▀▀▀▀▀▀                        ██                 ██    ██▀\n                            ███ █████  ██████ ▄█████   ▄████▄  ██████▄  ██   ██ ████████████\n                            ███ ███▀▀  ██▀   ███▄▄▄██ ██▄▄▄███ ██   ▀██ ██   ██   ██    ██\n                            ███ ███    ███   ███▀▀▀▀▀ ██▀▀▀▀▀  ██▄  ▄██ ██▄  ██   ██    ██\n                            ███ ██▀    ██▀    ▀█████   ▀████▀  ██████▀   ▀████▀   ██    ██"
-}
-
-fn freebuff_trust_prompt_screen() -> String {
-    r#"freebuff found agent files in this repository it has not run before:
-
-  /tmp/opencode/fb32-capture/trust-prompt/proj/alpha/.agents
-    agents: agents/fixture.ts
-
-These run with your permissions and can read your environment. Only load them if you trust this repository.
-
-Load and run these? [y/N]"#
-        .to_string()
-}
-
-fn freebuff_login_prompt_screen(has_invalid_credentials: bool) -> String {
-    let banner = if has_invalid_credentials {
-        " ⚠ We found an API key but it appears to be invalid. Please log in again to continue.\n\n"
-    } else {
-        ""
-    };
-    format!(
-        "{banner}{}\n\n                                                Press ENTER to login...",
-        freebuff_logo()
-    )
-}
-
-fn freebuff_login_waiting_screen() -> String {
-    format!(
-        "{}\n\nOpen this URL in your browser to login:\n\nhttps://freebuff.example/login?line=one\nhttps://freebuff.example/login?line=two\nhttps://freebuff.example/login?line=three\n⚠ The link wraps across lines — clicking it will cut it off. Press c to copy\nthe full link instead.\n\n[ Copy link (c) ]\n\nWaiting for login...",
-        freebuff_logo()
-    )
-}
-
-fn freebuff_login_error_screen() -> String {
-    format!(
-        "{}\n\n                    Error: Unable to connect. Is the computer able to access the url? (POST https://\n                    freebuff.com/api/auth/cli/code)\n                                          Please restart the CLI and try again",
-        freebuff_logo()
-    )
-}
-
-fn freebuff_takeover_screen() -> String {
-    let rule = "─".repeat(117);
-    format!(
-        "┌{rule}┐\n│ Your concurrent-session limit across CLI and Desktop is reached. Take over to stop another session and use its      │\n│ slot here.                                                                                                          │\n│ Enter: take over  Esc: back to draft                                                                                │\n└{rule}┘\n{}",
-        freebuff_footer("New chat")
-    )
-}
-
-fn freebuff_connection_retry_screen() -> String {
-    format!(
-        " Can't reach Freebuff's servers. Retrying… Try another network.\n{}\n{}",
-        freebuff_prompt_box("▍Enter a coding task or / for commands"),
-        freebuff_footer("New chat")
-    )
-}
-
-fn freebuff_with_stale_transcript(stale: &str) -> String {
-    format!("{stale}\n{}", freebuff_idle_screen())
-}
-
 #[test]
-fn freebuff_verified_screens_classify_live_state() {
-    with_manifest_dirs("freebuff-native", || {
-        let idle = explain(Agent::Freebuff, &freebuff_idle_screen());
-        assert_eq!(idle.state, AgentState::Idle);
-        assert!(idle.visible_idle);
-        assert!(!idle.visible_working);
-        assert!(!idle.visible_blocker);
+fn top_level_matchers_are_implicit_and_and_not_is_any_exclusion() {
+    with_manifest_dirs("implicit-and-not", || {
+        write_local_codex(&rules_manifest(
+            r#"
+[[rules]]
+id = "combined"
+state = "blocked"
+priority = 5
+contains = ["ALPHA", "Beta"]
+regex = ["gamma\\s+delta", "omega"]
+line_regex = ["^first line$", "^last line$"]
+not = [
+  { contains = ["exclude-a"] },
+  { regex = ["exclude-\\d+"] },
+  { line_regex = ["^exclude-line$"] },
+  { all = [{ contains = ["exclude-b"] }, { contains = ["exclude-c"] }] },
+]
+"#,
+        ));
 
-        for screen in [freebuff_completed_screen(), freebuff_interrupted_screen()] {
-            let result = explain(Agent::Freebuff, &screen);
-            assert_eq!(result.state, AgentState::Idle, "{screen}");
-            assert!(result.visible_idle, "{screen}");
-            assert!(!result.visible_blocker, "{screen}");
-        }
-
-        let startup = explain(Agent::Freebuff, &freebuff_startup_screen());
-        assert_eq!(startup.state, AgentState::Working);
-        assert!(startup.visible_working);
-        assert!(!startup.visible_idle);
-        assert!(!startup.visible_blocker);
-
-        for status_line in [
-            " thinking...                                                                                                     ■ Esc",
-            " thinking...                                                                                                1s   ■ Esc",
-            " working...                                                                                                 4s   ■ Esc",
-            " working...                                                                                             3m 27s   ■ Esc",
-        ] {
-            let screen = freebuff_working_screen(status_line);
-            let result = explain(Agent::Freebuff, &screen);
-            assert_eq!(result.state, AgentState::Working, "{screen}");
-            assert!(result.visible_working, "{screen}");
-            assert!(!result.visible_idle, "{screen}");
-            assert!(!result.visible_blocker, "{screen}");
-        }
-
-        let stale_working = explain(
-            Agent::Freebuff,
-            &freebuff_working_with_stale_transcript_screen(),
+        let positive = "first line\nalpha beta\ngamma delta omega\nlast line";
+        let matched = explain(Agent::Codex, positive);
+        assert_eq!(matched.state, AgentState::Blocked);
+        assert_eq!(
+            matched.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            Some("combined")
         );
-        assert_eq!(stale_working.state, AgentState::Working);
-        assert!(stale_working.visible_working);
-        assert!(!stale_working.visible_blocker);
-        assert!(!stale_working.visible_idle);
 
-        let stale_idle = explain(
-            Agent::Freebuff,
-            &freebuff_stale_ask_user_transcript_idle_screen(),
+        for missing_gate in [
+            "first line\nalpha\ngamma delta omega\nlast line",
+            "first line\nalpha beta\ngamma delta\nlast line",
+            "first line\nalpha beta\ngamma delta omega\nother",
+            "different first line\nalpha beta\ngamma delta omega\nlast line",
+        ] {
+            let result = explain(Agent::Codex, missing_gate);
+            assert!(result.matched_rule.is_none(), "{missing_gate}");
+            assert_eq!(result.state, AgentState::Idle);
+        }
+
+        for excluded_input in [
+            format!("{positive}\nexclude-a"),
+            format!("{positive}\nexclude-42"),
+            format!("{positive}\nexclude-line"),
+        ] {
+            let excluded = explain(Agent::Codex, &excluded_input);
+            assert!(excluded.matched_rule.is_none(), "{excluded_input}");
+        }
+
+        let partial_nested_not = explain(Agent::Codex, &format!("{positive}\nexclude-b"));
+        assert_eq!(partial_nested_not.state, AgentState::Blocked);
+
+        let nested_not = explain(Agent::Codex, &format!("{positive}\nexclude-b\nexclude-c"));
+        assert!(nested_not.matched_rule.is_none());
+    });
+}
+
+#[test]
+fn priority_chooses_highest_and_keeps_first_on_tie() {
+    with_manifest_dirs("priority-order", || {
+        write_local_codex(&rules_manifest(
+            r#"
+[[rules]]
+id = "low_early"
+state = "idle"
+priority = 10
+contains = ["shared"]
+
+[[rules]]
+id = "high_first"
+state = "blocked"
+priority = 50
+contains = ["shared"]
+
+[[rules]]
+id = "high_tie"
+state = "working"
+priority = 50
+contains = ["shared", "tie"]
+
+[[rules]]
+id = "highest_late"
+state = "working"
+priority = 80
+contains = ["shared", "promote"]
+"#,
+        ));
+
+        let high = explain(Agent::Codex, "shared");
+        assert_eq!(high.state, AgentState::Blocked);
+        assert_eq!(
+            high.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            Some("high_first")
         );
-        assert_eq!(stale_idle.state, AgentState::Idle);
-        assert!(stale_idle.visible_idle);
-        assert!(!stale_idle.visible_blocker);
 
-        for screen in [
-            freebuff_expanded_ask_user_screen(),
-            freebuff_collapsed_ask_user_screen(),
-        ] {
-            let result = explain(Agent::Freebuff, &screen);
-            assert_eq!(result.state, AgentState::Blocked, "{screen}");
-            assert!(result.visible_blocker, "{screen}");
-            assert!(!result.visible_idle, "{screen}");
-            assert!(!result.visible_working, "{screen}");
-        }
-    });
-}
+        let tie = explain(Agent::Codex, "shared tie");
+        assert_eq!(tie.state, AgentState::Blocked);
+        assert_eq!(
+            tie.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            Some("high_first")
+        );
 
-#[test]
-fn freebuff_verified_blocked_dialogs_classify_live_state() {
-    with_manifest_dirs("freebuff-blocked", || {
-        for screen in [
-            freebuff_trust_prompt_screen(),
-            freebuff_login_prompt_screen(false),
-            freebuff_login_prompt_screen(true),
-            freebuff_login_waiting_screen(),
-            freebuff_login_error_screen(),
-            freebuff_takeover_screen(),
-        ] {
-            let result = explain(Agent::Freebuff, &screen);
-            assert_eq!(result.state, AgentState::Blocked, "{screen}");
-            assert!(result.visible_blocker, "{screen}");
-            assert!(!result.visible_idle, "{screen}");
-            assert!(!result.visible_working, "{screen}");
-        }
-    });
-}
-
-#[test]
-fn freebuff_connection_retry_classifies_working() {
-    with_manifest_dirs("freebuff-retry", || {
-        let result = explain(Agent::Freebuff, &freebuff_connection_retry_screen());
-        assert_eq!(result.state, AgentState::Working);
-        assert!(result.visible_working);
-        assert!(!result.visible_idle);
-        assert!(!result.visible_blocker);
-    });
-}
-
-#[test]
-fn freebuff_stale_dialog_and_retry_transcripts_stay_idle() {
-    with_manifest_dirs("freebuff-stale-dialogs", || {
-        for stale in [
-            "  freebuff found agent files in this repository it has not run before:\n  Only load them if you trust this repository.\n  Load and run these? [y/N]",
-            "  Press ENTER to login...\n  Open this URL in your browser to login:\n  Waiting for login...",
-            "  Error: Unable to connect. Is the computer able to access the url? (POST https://\n  freebuff.com/api/auth/cli/code)\n  Please restart the CLI and try again",
-            "  Your concurrent-session limit across CLI and Desktop is reached. Take over to stop another session and use its slot here.\n  Enter: take over  Esc: back to draft",
-            "  Can't reach Freebuff's servers. Retrying… Try another network.\n  old response",
-        ] {
-            let screen = freebuff_with_stale_transcript(stale);
-            let result = explain(Agent::Freebuff, &screen);
-            assert_eq!(result.state, AgentState::Idle, "{screen}");
-            assert!(result.visible_idle, "{screen}");
-            assert!(!result.visible_blocker, "{screen}");
-            assert!(!result.visible_working, "{screen}");
-        }
+        let late_high = explain(Agent::Codex, "shared promote");
+        assert_eq!(late_high.state, AgentState::Working);
+        assert_eq!(
+            late_high.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            Some("highest_late")
+        );
     });
 }
