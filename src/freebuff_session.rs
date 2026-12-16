@@ -2104,4 +2104,76 @@ mod tests {
             None
         );
     }
+
+    fn tie_break_candidate(chat_id: &str, timestamp: &str, mtime_secs: u64) -> ChatCandidate {
+        ChatCandidate {
+            chat_id: chat_id.to_string(),
+            chat_dir: PathBuf::from("/chats").join(chat_id),
+            timestamp: timestamp.to_string(),
+            mtime: Some(UNIX_EPOCH + std::time::Duration::from_secs(mtime_secs)),
+        }
+    }
+
+    #[test]
+    fn candidate_selection_tie_breaks_are_deterministic_and_independent_of_input_order() {
+        let base = tie_break_candidate("chat-m", "2026-12-15T04:00:00.000Z", 10);
+        let higher_timestamp = tie_break_candidate("chat-a", "2026-12-15T04:00:01.000Z", 1);
+        let higher_mtime = tie_break_candidate("chat-b", "2026-12-15T04:00:00.000Z", 20);
+        let lexical_winner = tie_break_candidate("chat-z", "2026-12-15T04:00:00.000Z", 10);
+        let lexical_loser = tie_break_candidate("chat-a", "2026-12-15T04:00:00.000Z", 10);
+
+        assert!(select_candidate(Vec::new()).is_none());
+
+        let timestamp_candidates =
+            vec![base.clone(), higher_timestamp.clone(), higher_mtime.clone()];
+        let mut reversed_timestamp = timestamp_candidates.clone();
+        reversed_timestamp.reverse();
+        for candidates in [timestamp_candidates, reversed_timestamp] {
+            assert_eq!(
+                select_candidate(candidates)
+                    .expect("timestamp candidate")
+                    .chat_id,
+                "chat-a",
+                "PID timestamp must outrank log mtime and chat id"
+            );
+        }
+
+        let mtime_candidates = vec![base.clone(), higher_mtime.clone(), lexical_loser.clone()];
+        let mut reversed_mtime = mtime_candidates.clone();
+        reversed_mtime.reverse();
+        for candidates in [mtime_candidates, reversed_mtime] {
+            assert_eq!(
+                select_candidate(candidates)
+                    .expect("mtime candidate")
+                    .chat_id,
+                "chat-b",
+                "log mtime must outrank chat id when PID timestamps tie"
+            );
+        }
+
+        let lexical_candidates = vec![base.clone(), lexical_winner.clone(), lexical_loser.clone()];
+        let mut reversed_lexical = lexical_candidates.clone();
+        reversed_lexical.reverse();
+        for candidates in [lexical_candidates, reversed_lexical] {
+            assert_eq!(
+                select_candidate(candidates)
+                    .expect("lexical candidate")
+                    .chat_id,
+                "chat-z",
+                "chat id must break complete ties deterministically"
+            );
+        }
+
+        let duplicate_old = tie_break_candidate("duplicate", "2026-12-15T04:00:00.000Z", 10);
+        let duplicate_new = tie_break_candidate("duplicate", "2026-12-15T04:00:01.000Z", 5);
+        for candidates in [
+            vec![duplicate_old.clone(), duplicate_new.clone()],
+            vec![duplicate_new.clone(), duplicate_old.clone()],
+        ] {
+            let selected = select_candidate(candidates).expect("duplicate candidate");
+            assert_eq!(selected.chat_id, "duplicate");
+            assert_eq!(selected.timestamp, "2026-12-15T04:00:01.000Z");
+            assert_eq!(selected.mtime, duplicate_new.mtime);
+        }
+    }
 }
