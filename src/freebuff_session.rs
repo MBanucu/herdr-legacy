@@ -38,9 +38,8 @@
 //! log record exists. Pane capture therefore watches Freebuff's terminal title
 //! lifecycle signal (`Freebuff: /new` and its aliases) and clears/marks the
 //! native session pending until a different chat id (or fresh log activity)
-//! resolves. [`freebuff_title_starts_new_chat`] and
-//! [`freebuff_title_holds_pending_new_chat`] expose that signal to the capture
-//! and snapshot layers without scraping the TUI screen.
+//! resolves. [`freebuff_title_starts_new_chat`] exposes that signal to pane
+//! capture without scraping the TUI screen.
 //!
 //! Performance contract: resolution is scoped to the pane cwd's project folder
 //! and the foreground job PIDs. It never scans other user projects or
@@ -346,15 +345,6 @@ const FREEBUFF_TITLE_PREFIX: &str = "Freebuff:";
 /// the rendered TUI.
 pub(crate) fn freebuff_title_starts_new_chat(title: &str) -> bool {
     freebuff_new_chat_title_parts(title).is_some()
-}
-
-/// Whether Freebuff's terminal title still names a bare `/new` submission
-/// with no prompt arguments. Persistence uses this conservative check when a
-/// stop races ahead of the pane capture task: a bare `/new` leaves the old
-/// chat persisted unless its session is withheld, while `/new <prompt>` has a
-/// new chat log written for the submitted prompt and must keep normal resume.
-pub(crate) fn freebuff_title_holds_pending_new_chat(title: &str) -> bool {
-    freebuff_new_chat_title_parts(title).is_some_and(|has_args| !has_args)
 }
 
 fn freebuff_new_chat_title_parts(title: &str) -> Option<bool> {
@@ -1624,16 +1614,6 @@ mod tests {
                 "unexpected new-chat title: {title:?}"
             );
         }
-
-        assert!(freebuff_title_holds_pending_new_chat("Freebuff: /new"));
-        assert!(freebuff_title_holds_pending_new_chat("Freebuff: /clear"));
-        assert!(freebuff_title_holds_pending_new_chat(" Freebuff: /reset "));
-        assert!(
-            !freebuff_title_holds_pending_new_chat("Freebuff: /new fix the test"),
-            "/new with a prompt writes a real new chat log"
-        );
-        assert!(!freebuff_title_holds_pending_new_chat("Freebuff: /help"));
-        assert!(!freebuff_title_holds_pending_new_chat("Freebuff: hello"));
     }
 
     #[test]

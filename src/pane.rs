@@ -981,6 +981,7 @@ fn spawn_basic_detection_task(
     detection_content_seq: Arc<AtomicU64>,
     detection_authority: Arc<AtomicU8>,
     self_reported_agent_active: Arc<AtomicBool>,
+    freebuff_new_chat_title_epoch: Arc<AtomicU64>,
     state_events: mpsc::Sender<AppEvent>,
 ) -> (
     tokio::task::AbortHandle,
@@ -1201,6 +1202,7 @@ fn spawn_basic_detection_task(
                 agent_changed || process_group_changed,
                 now,
                 terminal_title.as_deref(),
+                freebuff_new_chat_title_epoch.load(Ordering::Acquire),
                 &mut native_freebuff_capture,
                 &state_events,
             )
@@ -2271,6 +2273,31 @@ fn usable_reported_cwd(cwd: std::path::PathBuf) -> Option<std::path::PathBuf> {
     (cwd.is_absolute() && cwd.is_dir()).then_some(cwd)
 }
 
+fn publish_freebuff_new_chat_title(
+    pane_id: PaneId,
+    title: Option<String>,
+    events: &mpsc::Sender<AppEvent>,
+    title_epoch: &AtomicU64,
+) {
+    if !title
+        .as_deref()
+        .is_some_and(crate::freebuff_session::freebuff_title_starts_new_chat)
+    {
+        return;
+    }
+    title_epoch.fetch_add(1, Ordering::AcqRel);
+    if let Err(err) = events.try_send(AppEvent::NativeFreebuffSessionResolved {
+        pane_id,
+        session_ref: None,
+    }) {
+        warn!(
+            pane = pane_id.raw(),
+            err = %err,
+            "failed to queue Freebuff new-chat pending signal"
+        );
+    }
+}
+
 fn publish_terminal_bells(pane_id: PaneId, count: u16, events: &mpsc::Sender<AppEvent>) {
     if count == 0 {
         return;
@@ -2649,6 +2676,7 @@ impl PaneRuntime {
         let content_seq = Arc::new(AtomicU64::new(0));
         let content_write_lock = Arc::new(Mutex::new(()));
         let detection_content_seq = Arc::new(AtomicU64::new(0));
+        let freebuff_new_chat_title_epoch = Arc::new(AtomicU64::new(0));
 
         let io = {
             let terminal = terminal.clone();
@@ -2658,6 +2686,7 @@ impl PaneRuntime {
             let content_seq = content_seq.clone();
             let content_write_lock = content_write_lock.clone();
             let detection_content_seq = detection_content_seq.clone();
+            let freebuff_new_chat_title_epoch = freebuff_new_chat_title_epoch.clone();
             let child_pid = child_pid.clone();
             let read_events = events.clone();
             let reported_cwd = reported_cwd.clone();
@@ -2678,6 +2707,15 @@ impl PaneRuntime {
                 compression_wake.wake();
                 terminal.queue_program_status_reports(result.program_status_reports);
                 publish_terminal_bells(pane_id, result.terminal_bells, &read_events);
+                publish_freebuff_new_chat_title(
+                    pane_id,
+                    result
+                        .terminal_title_changed
+                        .then(|| terminal.terminal_title())
+                        .flatten(),
+                    &read_events,
+                    &freebuff_new_chat_title_epoch,
+                );
                 observe_detection_content_change(bytes, &detection_content_seq);
                 let title_requested =
                     result.terminal_title_changed && render_dirty.request_terminal_title(pane_id);
@@ -2747,6 +2785,7 @@ impl PaneRuntime {
             detection_content_seq.clone(),
             detection_authority.clone(),
             self_reported_agent_active.clone(),
+            freebuff_new_chat_title_epoch.clone(),
             events,
         );
 
@@ -2824,6 +2863,7 @@ impl PaneRuntime {
         let child_wait_completed = Arc::new(AtomicBool::new(false));
         let content_seq = Arc::new(AtomicU64::new(0));
         let detection_content_seq = Arc::new(AtomicU64::new(0));
+        let freebuff_new_chat_title_epoch = Arc::new(AtomicU64::new(0));
         let detection_authority = Arc::new(AtomicU8::new(DetectionAuthority::Process as u8));
         let self_reported_agent_active = Arc::new(AtomicBool::new(false));
         {
@@ -2869,6 +2909,7 @@ impl PaneRuntime {
             let content_seq = content_seq.clone();
             let content_write_lock = content_write_lock.clone();
             let detection_content_seq = detection_content_seq.clone();
+            let freebuff_new_chat_title_epoch = freebuff_new_chat_title_epoch.clone();
             let child_pid = child_pid.clone();
             let events = events.clone();
             let reported_cwd = reported_cwd.clone();
@@ -2891,6 +2932,15 @@ impl PaneRuntime {
                     terminal.queue_program_status_reports(result.program_status_reports);
                     observe_detection_content_change(bytes, &detection_content_seq);
                 }
+                publish_freebuff_new_chat_title(
+                    pane_id,
+                    result
+                        .terminal_title_changed
+                        .then(|| terminal.terminal_title())
+                        .flatten(),
+                    &events,
+                    &freebuff_new_chat_title_epoch,
+                );
                 let title_requested =
                     result.terminal_title_changed && render_dirty.request_terminal_title(pane_id);
                 let render_requested = result.request_render && render_dirty.request_pty(pane_id);
@@ -2951,6 +3001,7 @@ impl PaneRuntime {
             let state_events = events.clone();
             let text_content_seq = content_seq.clone();
             let detection_content_seq = detection_content_seq.clone();
+            let freebuff_new_chat_title_epoch = freebuff_new_chat_title_epoch.clone();
             let detection_authority_for_task = detection_authority.clone();
             let self_reported_agent_active_for_task = self_reported_agent_active.clone();
             let render_notify = render_notify.clone();
@@ -3251,6 +3302,7 @@ impl PaneRuntime {
                         agent_changed || process_group_changed,
                         now,
                         terminal_title.as_deref(),
+                        freebuff_new_chat_title_epoch.load(Ordering::Acquire),
                         &mut native_freebuff_capture,
                         &state_events,
                     )
@@ -4064,6 +4116,7 @@ impl PaneRuntime {
             self.detection_content_seq.clone(),
             self.detection_authority.clone(),
             self.self_reported_agent_active.clone(),
+            Arc::new(AtomicU64::new(0)),
             events,
         );
         self.detect_handle = Some(handle);

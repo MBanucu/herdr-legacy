@@ -416,8 +416,12 @@ impl App {
 fn terminal_agent_session_info(
     terminal: &crate::terminal::TerminalState,
 ) -> Option<crate::api::schema::AgentSessionInfo> {
+    let freebuff_new_chat = terminal.freebuff_new_chat_state();
     if let Some(authority) = terminal.hook_authority.as_ref() {
         if let Some(session_ref) = authority.session_ref.as_ref() {
+            if freebuff_new_chat.withholds(&authority.source, &authority.agent_label) {
+                return None;
+            }
             return Some(crate::api::schema::AgentSessionInfo {
                 source: authority.source.clone(),
                 agent: authority.agent_label.clone(),
@@ -430,10 +434,56 @@ fn terminal_agent_session_info(
     terminal
         .persisted_agent_session
         .as_ref()
+        .filter(|session| !freebuff_new_chat.withholds(&session.source, &session.agent))
         .map(|session| crate::api::schema::AgentSessionInfo {
             source: session.source.clone(),
             agent: session.agent.clone(),
             kind: session.session_ref.kind,
             value: session.session_ref.value.clone(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_agent_session_info_withholds_freebuff_identity_during_pending_new_chat() {
+        let mut terminal = crate::terminal::TerminalState::new(
+            crate::terminal::TerminalId::alloc(),
+            std::path::PathBuf::from("/tmp"),
+        );
+        terminal.set_detected_state(
+            Some(crate::detect::Agent::Freebuff),
+            crate::detect::AgentState::Idle,
+        );
+        let old_chat = "2026-12-15T03-35-05.448Z";
+        let old_ref = crate::agent_resume::AgentSessionRef::id(old_chat).unwrap();
+        terminal
+            .set_native_freebuff_session(Some(old_ref.clone()))
+            .expect("native chat");
+        assert_eq!(
+            terminal_agent_session_info(&terminal)
+                .as_ref()
+                .map(|session| session.value.as_str()),
+            Some(old_chat)
+        );
+
+        terminal
+            .set_native_freebuff_session(None)
+            .expect("/new clear");
+        assert!(terminal_agent_session_info(&terminal).is_none());
+
+        // Legacy same-owner hook authority cannot leak the superseded id into
+        // API projections while the shared pending window is active.
+        terminal.hook_authority = Some(crate::terminal::state::HookAuthority {
+            source: "herdr:freebuff".into(),
+            agent_label: "freebuff".into(),
+            state: crate::detect::AgentState::Idle,
+            message: None,
+            reported_at: std::time::Instant::now(),
+            session_ref: Some(old_ref),
+        });
+        assert!(terminal_agent_session_info(&terminal).is_none());
+    }
 }
