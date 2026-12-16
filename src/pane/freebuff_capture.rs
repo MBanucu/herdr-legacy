@@ -84,21 +84,21 @@ fn chat_log_fingerprint(chat_dir: &Path) -> Option<ChatLogFingerprint> {
     })
 }
 
-/// Chats that were active when a `/new` title was observed and must not be
-/// emitted again until they change on disk or a different chat resolves.
-#[derive(Debug, Default)]
-struct PendingNewChat {
-    stale: BTreeMap<String, Option<ChatLogFingerprint>>,
-}
-
 /// Cache and throttle state for one pane's native Freebuff capture.
+///
+/// The `/new` pending window itself lives in server-owned `TerminalState`.
+/// Capture keeps the stale log fingerprints that prevent unchanged old-chat
+/// evidence from re-emitting during that window; it arms the shared window by
+/// publishing an explicit `None` resolution as soon as a `/new` title is seen.
 #[derive(Debug, Default)]
 pub(super) struct NativeFreebuffCapture {
     key: Option<FreebuffForegroundKey>,
     last_chat: Option<ActiveFreebuffChat>,
     last_title: Option<String>,
-    pending_new_chat_title: bool,
-    pending_new_chat: Option<PendingNewChat>,
+    last_new_chat_title_epoch: Option<u64>,
+    new_chat_title_latched: bool,
+    pending_new_chat: crate::agent_resume::FreebuffNewChatState,
+    stale_chat_evidence: BTreeMap<String, Option<ChatLogFingerprint>>,
     last_attempt_at: Option<Instant>,
 }
 
@@ -128,14 +128,27 @@ impl NativeFreebuffCapture {
     /// where the resolver is still throttled. Returns true while a `/new` title
     /// transition still needs to be latched into the pending window, so a fast
     /// `/new` followed by a prompt or stop cannot fall between refresh attempts.
-    fn observe_title(&mut self, title: Option<&str>) -> bool {
+    /// The epoch is incremented by the PTY reader as soon as a `/new` title is
+    /// parsed, so a title overwritten between ticks is not lost.
+    fn observe_title(&mut self, title: Option<&str>, title_epoch: Option<u64>) -> bool {
+        if let Some(epoch) = title_epoch {
+            match self.last_new_chat_title_epoch {
+                Some(previous) => {
+                    if epoch > previous {
+                        self.new_chat_title_latched = true;
+                    }
+                    self.last_new_chat_title_epoch = Some(previous.max(epoch));
+                }
+                None => self.last_new_chat_title_epoch = Some(epoch),
+            }
+        }
         if self.last_title.as_deref() != title {
             if title.is_some_and(freebuff_title_starts_new_chat) {
-                self.pending_new_chat_title = true;
+                self.new_chat_title_latched = true;
             }
             self.last_title = title.map(str::to_owned);
         }
-        self.pending_new_chat_title
+        self.new_chat_title_latched
     }
 
     /// Adopt the current foreground job and terminal title. Returns true when
@@ -148,37 +161,57 @@ impl NativeFreebuffCapture {
         if self.key.as_ref() != Some(&key) {
             self.key = Some(key);
             self.last_chat = None;
-            self.pending_new_chat = None;
-            self.pending_new_chat_title = false;
+            self.pending_new_chat = Default::default();
+            self.stale_chat_evidence.clear();
+            self.new_chat_title_latched = false;
             self.last_title = title;
             return false;
         }
         let title_edge = title.as_deref().is_some_and(freebuff_title_starts_new_chat)
             && self.last_title.as_deref() != title.as_deref();
         self.last_title = title;
-        let new_chat_submission = self.pending_new_chat_title || title_edge;
-        self.pending_new_chat_title = false;
+        let new_chat_submission = self.new_chat_title_latched || title_edge;
+        self.new_chat_title_latched = false;
         new_chat_submission
     }
 
-    /// Begin the `/new` transient window, remembering old chats and their log
+    /// Arm the shared `/new` window and remember old chats and their log
     /// fingerprints so unchanged stale data cannot be re-emitted.
     fn begin_new_chat(&mut self, resolved: Option<&ActiveFreebuffChat>) {
-        let mut stale = self
-            .pending_new_chat
-            .take()
-            .map(|pending| pending.stale)
-            .unwrap_or_default();
+        self.pending_new_chat.arm();
         if let Some(previous) = self.last_chat.take() {
-            stale.insert(
+            self.stale_chat_evidence.insert(
                 previous.chat_id.clone(),
                 chat_log_fingerprint(&previous.chat_dir),
             );
         }
         if let Some(chat) = resolved {
-            stale.insert(chat.chat_id.clone(), chat_log_fingerprint(&chat.chat_dir));
+            self.stale_chat_evidence
+                .insert(chat.chat_id.clone(), chat_log_fingerprint(&chat.chat_dir));
         }
-        self.pending_new_chat = Some(PendingNewChat { stale });
+    }
+
+    /// Whether a resolver result is fresh evidence after a `/new` submission:
+    /// either it switched from the previously captured chat, or it differs
+    /// from the stale fingerprint recorded when the window opened.
+    fn resolution_is_fresh_after_new_chat(&self, chat: Option<&ActiveFreebuffChat>) -> bool {
+        let Some(chat) = chat else {
+            return false;
+        };
+        if self
+            .last_chat
+            .as_ref()
+            .is_some_and(|previous| previous.chat_id != chat.chat_id)
+        {
+            return true;
+        }
+        if !self.pending_new_chat.is_pending() {
+            return false;
+        }
+        match self.stale_chat_evidence.get(&chat.chat_id) {
+            Some(stale_fingerprint) => chat_log_fingerprint(&chat.chat_dir) != *stale_fingerprint,
+            None => true,
+        }
     }
 
     /// Convert one resolver result into the session ref that should be emitted,
@@ -189,14 +222,15 @@ impl NativeFreebuffCapture {
         chat: Option<&ActiveFreebuffChat>,
     ) -> Option<crate::agent_resume::AgentSessionRef> {
         let chat = chat?;
-        if let Some(pending) = self.pending_new_chat.as_ref() {
-            if let Some(stale_fingerprint) = pending.stale.get(&chat.chat_id) {
+        if self.pending_new_chat.is_pending() {
+            if let Some(stale_fingerprint) = self.stale_chat_evidence.get(&chat.chat_id) {
                 if chat_log_fingerprint(&chat.chat_dir) == *stale_fingerprint {
                     return None;
                 }
             }
         }
-        self.pending_new_chat = None;
+        self.pending_new_chat.resolve();
+        self.stale_chat_evidence.clear();
         if self.last_chat.as_ref().map(|chat| &chat.chat_id) == Some(&chat.chat_id) {
             return None;
         }
@@ -240,27 +274,23 @@ pub(super) async fn publish_freebuff_chat_for_job(
     capture: &mut NativeFreebuffCapture,
     state_events: &mpsc::Sender<AppEvent>,
 ) {
-    let Some(discovered) = discovery.discover_pane(job, agent_pid) else {
-        // Non-Freebuff jobs and jobs without an absolute process cwd are
-        // normal observations, not an authoritative clear. Keep any previously
-        // captured chat and let terminal lifecycle clear it on exit or
-        // replacement.
-        return;
-    };
-
     let key = FreebuffForegroundKey::from_job(job);
     let new_chat_submission = capture.observe_job(key, terminal_title);
-    let chat = discovered.chat;
-    if new_chat_submission {
-        let already_switched = match (capture.last_chat.as_ref(), chat.as_ref()) {
-            (Some(previous), Some(resolved)) => previous.chat_id != resolved.chat_id,
-            _ => false,
-        };
-        if !already_switched {
-            capture.begin_new_chat(chat.as_ref());
+    let Some(discovered) = discovery.discover_pane(job, agent_pid) else {
+        // Non-Freebuff jobs and jobs without an absolute process cwd are
+        // normal observations, not an authoritative clear. A title signal that
+        // arrived without resolver facts still arms the pending `/new` window.
+        if new_chat_submission {
+            capture.begin_new_chat(None);
             send_native_freebuff_session_event(pane_id, None, state_events).await;
-            return;
         }
+        return;
+    };
+    let chat = discovered.chat;
+    if new_chat_submission && !capture.resolution_is_fresh_after_new_chat(chat.as_ref()) {
+        capture.begin_new_chat(chat.as_ref());
+        send_native_freebuff_session_event(pane_id, None, state_events).await;
+        return;
     }
     let Some(session_ref) = capture.note_resolution(chat.as_ref()) else {
         return;
@@ -281,6 +311,7 @@ pub(super) async fn refresh_native_freebuff_session(
     force: bool,
     now: Instant,
     terminal_title: Option<&str>,
+    new_chat_title_epoch: u64,
     capture: &mut NativeFreebuffCapture,
     state_events: &mpsc::Sender<AppEvent>,
 ) {
@@ -291,7 +322,7 @@ pub(super) async fn refresh_native_freebuff_session(
     if shell_pid == 0 {
         return;
     }
-    let new_chat_title = capture.observe_title(terminal_title);
+    let new_chat_title = capture.observe_title(terminal_title, Some(new_chat_title_epoch));
     if !capture.should_attempt(now, force || new_chat_title) {
         return;
     }
@@ -526,33 +557,59 @@ mod tests {
         let key = FreebuffForegroundKey::from_job(&freebuff_job(100, 101));
 
         assert!(!capture.observe_job(key.clone(), Some("Freebuff: hello")));
-        assert!(!capture.observe_title(Some("Freebuff: hello")));
+        assert!(!capture.observe_title(Some("Freebuff: hello"), None));
 
         assert!(
-            capture.observe_title(Some("Freebuff: /new")),
+            capture.observe_title(Some("Freebuff: /new"), None),
             "a /new title must be observed between resolver refresh attempts"
         );
         assert!(
-            capture.observe_title(Some("Freebuff: follow up")),
+            capture.observe_title(Some("Freebuff: follow up"), None),
             "a later prompt title must not discard the latched /new signal"
         );
         assert!(
             capture.observe_job(key, Some("Freebuff: follow up")),
             "the latched signal is consumed when the same job resolves"
         );
-        assert!(!capture.observe_title(Some("Freebuff: follow up")));
+        assert!(!capture.observe_title(Some("Freebuff: follow up"), None));
 
         let replacement = FreebuffForegroundKey::from_job(&freebuff_job(200, 201));
         assert!(
-            capture.observe_title(Some("Freebuff: /new")),
+            capture.observe_title(Some("Freebuff: /new"), None),
             "a leftover title may force one probe for the replacement process"
         );
         assert!(
             !capture.observe_job(replacement.clone(), Some("Freebuff: /new")),
             "a leftover /new title on a replacement process is not an edge"
         );
-        assert!(!capture.observe_title(Some("Freebuff: /new")));
+        assert!(!capture.observe_title(Some("Freebuff: /new"), None));
         assert!(!capture.observe_job(replacement, Some("Freebuff: /new")));
+    }
+
+    #[test]
+    fn title_epoch_keeps_new_chat_signal_when_title_changes_before_tick() {
+        let mut capture = NativeFreebuffCapture::default();
+        let key = FreebuffForegroundKey::from_job(&freebuff_job(100, 101));
+
+        assert!(!capture.observe_job(key.clone(), Some("Freebuff: hello")));
+        assert!(!capture.observe_title(Some("Freebuff: hello"), Some(0)));
+        assert!(
+            capture.observe_title(Some("Freebuff: follow up"), Some(1)),
+            "a /new title parsed and overwritten between detection ticks must stay latched"
+        );
+        assert!(
+            capture.observe_job(key.clone(), Some("Freebuff: follow up")),
+            "the next resolver attempt consumes the latched epoch signal"
+        );
+        assert!(!capture.observe_title(Some("Freebuff: follow up"), Some(1)));
+
+        let replacement = FreebuffForegroundKey::from_job(&freebuff_job(200, 201));
+        assert!(capture.observe_title(Some("Freebuff: /new"), Some(2)));
+        assert!(
+            !capture.observe_job(replacement, Some("Freebuff: /new")),
+            "a title epoch from the previous process is consumed by replacement"
+        );
+        assert!(!capture.observe_title(Some("Freebuff: /new"), Some(2)));
     }
 
     #[test]
@@ -903,6 +960,109 @@ mod tests {
             Some(CapturedSessionEvent::Set(new_chat.to_string())),
             "a /new prompt that already wrote its chat log should switch directly"
         );
+    }
+
+    #[tokio::test]
+    async fn new_chat_aliases_and_prompt_keep_old_chat_pending_until_new_log_writes() {
+        let old_chat = "2026-12-15T04-11-45.643Z";
+        let new_chat = "2026-12-15T04-12-11.102Z";
+        let titles = [
+            "Freebuff: /n",
+            "Freebuff: /clear",
+            "Freebuff: /c",
+            "Freebuff: /reset",
+            "Freebuff: /new fix the failing test",
+            "Freebuff: /clear a prompt",
+        ];
+
+        for (index, title) in titles.into_iter().enumerate() {
+            let temp = TestDir::new(&format!("new-alias-{index}"));
+            let config = temp.path().join("config");
+            let cwd = temp.path().join("workspace").join("alpha");
+            fs::create_dir_all(&cwd).expect("create cwd");
+            fs::create_dir_all(&config).expect("create config");
+            let native_pid = std::process::id();
+            let launcher_pid = native_pid.saturating_add(1);
+            let job = freebuff_job(launcher_pid, native_pid);
+            write_log(
+                &config,
+                &cwd,
+                old_chat,
+                native_pid,
+                "2026-12-15T04:11:46.000Z",
+            );
+
+            let pane_id = PaneId::from_raw(500 + index as u32);
+            let (tx, mut rx) = mpsc::channel(8);
+            let mut capture = NativeFreebuffCapture::default();
+            publish_test_freebuff_chat(
+                pane_id,
+                &job,
+                &cwd,
+                Some(&config),
+                Some("Freebuff: hello"),
+                &mut capture,
+                &tx,
+            )
+            .await;
+            assert_eq!(
+                received_capture_event(&mut rx),
+                Some(CapturedSessionEvent::Set(old_chat.to_string()))
+            );
+
+            publish_test_freebuff_chat(
+                pane_id,
+                &job,
+                &cwd,
+                Some(&config),
+                Some(title),
+                &mut capture,
+                &tx,
+            )
+            .await;
+            assert_eq!(
+                received_capture_event(&mut rx),
+                Some(CapturedSessionEvent::Cleared),
+                "{title} must arm the pending window"
+            );
+            publish_test_freebuff_chat(
+                pane_id,
+                &job,
+                &cwd,
+                Some(&config),
+                Some("Freebuff: follow up"),
+                &mut capture,
+                &tx,
+            )
+            .await;
+            assert!(
+                received_capture_event(&mut rx).is_none(),
+                "{title} must keep unchanged old chat evidence suppressed"
+            );
+
+            write_log(
+                &config,
+                &cwd,
+                new_chat,
+                native_pid,
+                "2026-12-15T04:12:46.000Z",
+            );
+            publish_test_freebuff_chat(
+                pane_id,
+                &job,
+                &cwd,
+                Some(&config),
+                Some("Freebuff: follow up"),
+                &mut capture,
+                &tx,
+            )
+            .await;
+            assert_eq!(
+                received_capture_event(&mut rx),
+                Some(CapturedSessionEvent::Set(new_chat.to_string())),
+                "{title} must resolve the first new-chat log"
+            );
+        }
     }
 
     #[tokio::test]
