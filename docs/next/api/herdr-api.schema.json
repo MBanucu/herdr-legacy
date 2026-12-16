@@ -79,6 +79,29 @@
           ],
           "type": "string"
         },
+        "AutoRetryInfo": {
+          "properties": {
+            "attempts": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_attempt_at_unix_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rule_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rule_id",
+            "attempts",
+            "last_attempt_at_unix_ms"
+          ],
+          "type": "object"
+        },
         "EventData": {
           "oneOf": [
             {
@@ -777,6 +800,16 @@
             },
             "agent_status": {
               "$ref": "#/schemas/event/$defs/AgentStatus"
+            },
+            "auto_retry": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/event/$defs/AutoRetryInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "cwd": {
               "type": [
@@ -6562,6 +6595,16 @@
             "agent_status": {
               "$ref": "#/schemas/success_response/$defs/AgentStatus"
             },
+            "auto_retry": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AutoRetryInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "completion_seq": {
               "description": "The current idle transition completed work, independently of who has viewed it.",
               "format": "uint64",
@@ -6776,6 +6819,29 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "AutoRetryInfo": {
+          "properties": {
+            "attempts": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_attempt_at_unix_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rule_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rule_id",
+            "attempts",
+            "last_attempt_at_unix_ms"
+          ],
+          "type": "object"
         },
         "ClientWindowTitleReason": {
           "enum": [
@@ -7887,6 +7953,16 @@
             },
             "agent_status": {
               "$ref": "#/schemas/success_response/$defs/AgentStatus"
+            },
+            "auto_retry": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AutoRetryInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "cwd": {
               "type": [

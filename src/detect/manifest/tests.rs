@@ -143,21 +143,21 @@ line_regex = ["^exact line$"]
         let high = explain(Agent::Codex, "match win");
         assert_eq!(high.state, AgentState::Working);
         assert_eq!(
-            high.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            high.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
             Some("high_nested_gates")
         );
 
         let not_gate = explain(Agent::Codex, "match win blocked");
         assert_eq!(not_gate.state, AgentState::Idle);
         assert_eq!(
-            not_gate.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            not_gate.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
             Some("low_contains")
         );
 
         let line = explain(Agent::Codex, "before\nexact line\nafter");
         assert_eq!(line.state, AgentState::Blocked);
         assert_eq!(
-            line.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            line.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
             Some("line_regex")
         );
     });
@@ -390,7 +390,7 @@ fn detection_uses_cached_manifest_until_explicit_reload() {
         assert_eq!(cached.state, AgentState::Blocked);
         assert!(matches!(cached.source, Some(ManifestSource::Remote { .. })));
         assert_eq!(
-            cached.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            cached.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
             Some("test")
         );
 
@@ -416,7 +416,7 @@ fn detection_uses_cached_manifest_until_explicit_reload() {
             Some("9999.01.01.2")
         );
         assert_eq!(
-            reloaded.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            reloaded.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
             Some("test")
         );
     });
@@ -555,7 +555,7 @@ regex = ['^progress-marker$']
                 result
                     .matched_rule
                     .as_ref()
-                    .map(|matched| matched.id.as_str()),
+                    .map(|matched| matched.id.as_ref()),
                 Some(rule)
             );
             let detection =
@@ -564,6 +564,7 @@ regex = ['^progress-marker$']
             assert_eq!(detection.visible_idle, state == AgentState::Idle);
             assert_eq!(detection.visible_working, state == AgentState::Working);
             assert_eq!(detection.visible_blocker, state == AgentState::Blocked);
+            assert_eq!(detection.matched_rule_id.as_deref(), Some(rule));
         }
         let swapped = explain_with_input(
             Agent::Codex,
@@ -939,7 +940,7 @@ not = [
         let matched = explain(Agent::Codex, positive);
         assert_eq!(matched.state, AgentState::Blocked);
         assert_eq!(
-            matched.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            matched.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
             Some("combined")
         );
 
@@ -1005,21 +1006,21 @@ contains = ["shared", "promote"]
         let high = explain(Agent::Codex, "shared");
         assert_eq!(high.state, AgentState::Blocked);
         assert_eq!(
-            high.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            high.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
             Some("high_first")
         );
 
         let tie = explain(Agent::Codex, "shared tie");
         assert_eq!(tie.state, AgentState::Blocked);
         assert_eq!(
-            tie.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            tie.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
             Some("high_first")
         );
 
         let late_high = explain(Agent::Codex, "shared promote");
         assert_eq!(late_high.state, AgentState::Working);
         assert_eq!(
-            late_high.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+            late_high.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
             Some("highest_late")
         );
     });

@@ -139,6 +139,13 @@ struct RecentAgentProcessExit {
     observed_at: Instant,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FreebuffAutoRetryRecord {
+    pub rule_id: String,
+    pub attempts: u32,
+    pub last_attempt_at_unix_ms: u64,
+}
+
 /// Pure state for a server-owned terminal.
 ///
 /// During the migration this is still one-to-one with a pane-backed PTY, but
@@ -159,6 +166,7 @@ pub struct TerminalState {
     pub metadata_tokens: crate::metadata_tokens::MetadataTokens,
     pub persisted_agent_session: Option<crate::agent_resume::PersistedAgentSession>,
     freebuff_session: FreebuffSessionState,
+    freebuff_auto_retry: Option<FreebuffAutoRetryRecord>,
     reported_resume: Option<crate::agent_resume::ReportedAgentResume>,
     reported_resume_revision: u64,
     pub terminal_title: Option<String>,
@@ -203,6 +211,7 @@ impl TerminalState {
             metadata_tokens: crate::metadata_tokens::MetadataTokens::default(),
             persisted_agent_session: None,
             freebuff_session: FreebuffSessionState::default(),
+            freebuff_auto_retry: None,
             reported_resume: None,
             reported_resume_revision: 0,
             terminal_title: None,
@@ -229,6 +238,49 @@ impl TerminalState {
             pending_agent_resume_plan: None,
             restore_error: None,
         }
+    }
+
+    pub fn record_freebuff_auto_retry_attempt(
+        &mut self,
+        rule_id: String,
+        observed_at_unix_ms: u64,
+    ) -> Option<u32> {
+        if self.effective_known_agent() != Some(Agent::Freebuff) {
+            return None;
+        }
+        let attempts = match self.freebuff_auto_retry.as_mut() {
+            Some(record) if record.rule_id == rule_id => {
+                record.attempts = record.attempts.saturating_add(1);
+                record.last_attempt_at_unix_ms = observed_at_unix_ms;
+                record.attempts
+            }
+            Some(record) => {
+                *record = FreebuffAutoRetryRecord {
+                    rule_id,
+                    attempts: 1,
+                    last_attempt_at_unix_ms: observed_at_unix_ms,
+                };
+                1
+            }
+            None => {
+                self.freebuff_auto_retry = Some(FreebuffAutoRetryRecord {
+                    rule_id,
+                    attempts: 1,
+                    last_attempt_at_unix_ms: observed_at_unix_ms,
+                });
+                1
+            }
+        };
+        self.revision = self.revision.saturating_add(1);
+        Some(attempts)
+    }
+
+    pub fn freebuff_auto_retry(&self) -> Option<&FreebuffAutoRetryRecord> {
+        self.freebuff_auto_retry.as_ref()
+    }
+
+    pub fn has_visible_blocker(&self) -> bool {
+        self.fallback_visible_blocker
     }
 
     pub fn set_detected_agent_process_at(
@@ -497,6 +549,7 @@ impl TerminalState {
         self.fallback_observed_at = None;
         self.recent_agent_process_exit = None;
         self.agent_process_acquisition_pending = false;
+        self.freebuff_auto_retry = None;
     }
 
     pub(crate) fn clear_program_status_on_exit(
@@ -547,6 +600,11 @@ impl TerminalState {
         let previous_presentation = self.effective_presentation_for_state_at(previous_state, now);
         let previous_detected_agent = self.detected_agent;
         let previous_session = self.current_session_identity_for_persistence();
+        if previous_detected_agent == Some(Agent::Freebuff)
+            && (process_exited || agent != Some(Agent::Freebuff))
+        {
+            self.freebuff_auto_retry = None;
+        }
         let program_exited = process_exited && self.program_status_active();
         if program_exited {
             self.reset_program_status_at(now);
@@ -2965,7 +3023,7 @@ impl TerminalState {
     }
 }
 
-pub(crate) fn stabilize_agent_detection(detection: crate::detect::AgentDetection) -> AgentState {
+pub(crate) fn stabilize_agent_detection(detection: &crate::detect::AgentDetection) -> AgentState {
     detection.state
 }
 
@@ -3275,9 +3333,10 @@ mod tests {
             visible_idle: false,
             visible_blocker: false,
             visible_working: false,
+            matched_rule_id: None,
         };
 
-        assert_eq!(stabilize_agent_detection(detection), AgentState::Idle);
+        assert_eq!(stabilize_agent_detection(&detection), AgentState::Idle);
     }
 
     #[test]

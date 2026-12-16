@@ -92,7 +92,7 @@ pub(crate) fn manifest_summaries() -> Vec<AgentManifestSummary> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchedRule {
-    pub id: String,
+    pub id: Arc<str>,
     pub priority: i32,
     pub region: String,
     pub state: AgentState,
@@ -200,6 +200,7 @@ struct ManifestGate {
 
 #[derive(Debug, Clone)]
 struct CompiledRule {
+    id: Arc<str>,
     gate: CompiledGate,
 }
 
@@ -425,6 +426,7 @@ impl DetectionExplain {
             visible_idle: self.visible_idle,
             visible_blocker: self.visible_blocker,
             visible_working: self.visible_working,
+            matched_rule_id: self.matched_rule.map(|rule| rule.id),
         }
     }
 }
@@ -435,7 +437,7 @@ fn evaluate_loaded_manifest(
     loaded: LoadedManifest,
     include_update_status: bool,
 ) -> DetectionExplain {
-    let mut matched: Option<(&ManifestRule, String)> = None;
+    let mut matched: Option<(&ManifestRule, &CompiledRule, String)> = None;
     let mut evaluated_rules = Vec::new();
 
     for (rule, compiled_rule) in loaded
@@ -463,12 +465,12 @@ fn evaluate_loaded_manifest(
         }
 
         match matched {
-            Some((previous, _)) if previous.priority >= rule.priority => {}
-            _ => matched = Some((rule, rule.region.clone())),
+            Some((previous, _, _)) if previous.priority >= rule.priority => {}
+            _ => matched = Some((rule, compiled_rule, rule.region.clone())),
         }
     }
 
-    let Some((rule, region_name)) = matched else {
+    let Some((rule, compiled_rule, region_name)) = matched else {
         return fallback_explain(
             Some(agent),
             Some((loaded, evaluated_rules)),
@@ -493,7 +495,7 @@ fn evaluate_loaded_manifest(
         state,
         source: Some(loaded.source),
         matched_rule: Some(MatchedRule {
-            id: rule.id.clone(),
+            id: Arc::clone(&compiled_rule.id),
             priority: rule.priority,
             region: region_name,
             state,
@@ -822,7 +824,7 @@ pub fn agent_state_label(state: AgentState) -> &'static str {
 pub fn explain_to_json_value(explain: &DetectionExplain) -> serde_json::Value {
     let matched_rule = explain.matched_rule.as_ref().map(|rule| {
         serde_json::json!({
-            "id": rule.id,
+            "id": rule.id.as_ref(),
             "priority": rule.priority,
             "region": rule.region,
             "state": agent_state_label(rule.state),
@@ -1157,7 +1159,10 @@ fn compile_manifest(manifest: &AgentManifest) -> Result<Vec<CompiledRule>, Strin
         .iter()
         .map(|rule| {
             compile_gate(&manifest_gate_from_rule(rule))
-                .map(|gate| CompiledRule { gate })
+                .map(|gate| CompiledRule {
+                    id: Arc::from(rule.id.as_str()),
+                    gate,
+                })
                 .map_err(|err| format!("rule {} could not be compiled: {err}", rule.id))
         })
         .collect()

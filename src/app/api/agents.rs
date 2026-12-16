@@ -33,6 +33,106 @@ fn append_codex_paste_boundary(runtime: &crate::terminal::TerminalRuntime, text:
 }
 
 impl App {
+    pub(crate) fn auto_retry_freebuff_released_session_modal(
+        &mut self,
+        pane_id: crate::layout::PaneId,
+        rule_id: &str,
+        observed_at_unix_ms: u64,
+    ) {
+        if rule_id != crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID {
+            return;
+        }
+        let Some((ws_idx, pane)) = self.find_pane(pane_id) else {
+            tracing::debug!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "skipping Freebuff auto-retry: pane no longer exists"
+            );
+            return;
+        };
+        let terminal_id = pane.attached_terminal_id.clone();
+        let Some(terminal) = self.state.terminals.get(&terminal_id) else {
+            return;
+        };
+        if terminal.effective_known_agent() != Some(crate::detect::Agent::Freebuff)
+            || terminal.state != crate::detect::AgentState::Blocked
+            || !terminal.has_visible_blocker()
+        {
+            tracing::debug!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "skipping Freebuff auto-retry: pane is no longer in the released-session modal state"
+            );
+            return;
+        }
+        let Some(runtime) =
+            self.state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+        else {
+            tracing::warn!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "skipping Freebuff auto-retry: pane runtime is unavailable"
+            );
+            return;
+        };
+        if !super::super::agents::runtime_hosts_agent(runtime, crate::detect::Agent::Freebuff) {
+            tracing::warn!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "skipping Freebuff auto-retry: pane runtime no longer hosts Freebuff"
+            );
+            return;
+        }
+        let focus = match crate::ghostty::encode_focus(crate::ghostty::FocusEvent::Gained) {
+            Ok(focus) => focus,
+            Err(err) => {
+                tracing::warn!(
+                    pane = pane_id.raw(),
+                    rule = %rule_id,
+                    err = %err,
+                    "failed to encode focus gain for Freebuff auto-retry"
+                );
+                return;
+            }
+        };
+        let enter = crate::app::api_helpers::encode_api_enter_key(runtime);
+        let mut bytes = focus;
+        bytes.extend_from_slice(&enter);
+        if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
+            tracing::warn!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                err = %err,
+                "failed to send Freebuff auto-retry input"
+            );
+            return;
+        }
+        let attempts = self
+            .state
+            .terminals
+            .get_mut(&terminal_id)
+            .and_then(|terminal| {
+                terminal
+                    .record_freebuff_auto_retry_attempt(rule_id.to_string(), observed_at_unix_ms)
+            });
+        let Some(attempts) = attempts else {
+            tracing::warn!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "Freebuff auto-retry was sent but could not be recorded"
+            );
+            return;
+        };
+        tracing::info!(
+            pane = pane_id.raw(),
+            rule = %rule_id,
+            attempts,
+            "auto-retried Freebuff released-session modal"
+        );
+        self.emit_pane_updated(ws_idx, pane_id);
+    }
+
     pub(super) fn handle_agent_list(&mut self, id: String) -> String {
         encode_success(
             id,
@@ -962,6 +1062,142 @@ mod tests {
             panic!("expected agent info response");
         };
         assert_eq!(agent.agent_status, AgentStatus::Idle);
+    }
+
+    fn prepare_freebuff_retry_modal(
+        app: &mut App,
+        pane_id: crate::layout::PaneId,
+    ) -> crate::terminal::TerminalId {
+        let terminal_id = app.state.workspaces[0]
+            .pane_state(pane_id)
+            .expect("pane exists")
+            .attached_terminal_id
+            .clone();
+        app.state
+            .terminals
+            .get_mut(&terminal_id)
+            .expect("terminal exists")
+            .set_detected_state_with_visible_blocker(
+                Some(Agent::Freebuff),
+                AgentState::Blocked,
+                true,
+                false,
+                false,
+            );
+        terminal_id
+    }
+
+    #[tokio::test]
+    async fn freebuff_retry_modal_auto_retry_sends_for_focused_and_unfocused_panes() {
+        for focused in [true, false] {
+            let mut app = app_with_agent();
+            let root_pane = app.state.workspaces[0].tabs[0].root_pane;
+            if focused {
+                app.state.workspaces[0].tabs[0].layout.focus_pane(root_pane);
+            } else {
+                app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+                app.state.ensure_test_terminals();
+            }
+            assert_eq!(
+                app.state.workspaces[0].tabs[0].layout.focused() == root_pane,
+                focused
+            );
+            let terminal_id = prepare_freebuff_retry_modal(&mut app, root_pane);
+            let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+            app.state.insert_test_runtime(root_pane, runtime);
+
+            app.handle_internal_event(crate::events::AppEvent::FreebuffRetryModalDetected {
+                pane_id: root_pane,
+                rule_id: crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID.to_string(),
+                observed_at_unix_ms: 1234,
+            });
+
+            assert_eq!(rx.try_recv().unwrap(), Bytes::from_static(b"\x1b[I\r"));
+            assert!(rx.try_recv().is_err());
+            let terminal = &app.state.terminals[&terminal_id];
+            let record = terminal.freebuff_auto_retry().expect("retry recorded");
+            assert_eq!(record.rule_id, "freebuff_released_session_modal");
+            assert_eq!(record.attempts, 1);
+            assert_eq!(record.last_attempt_at_unix_ms, 1234);
+
+            let pane = app.pane_info(0, root_pane).expect("pane info");
+            let auto_retry = pane.auto_retry.expect("pane auto_retry info");
+            assert_eq!(auto_retry.rule_id, "freebuff_released_session_modal");
+            assert_eq!(auto_retry.attempts, 1);
+            assert_eq!(auto_retry.last_attempt_at_unix_ms, 1234);
+            let agent = app.agent_info(0, root_pane).expect("agent info");
+            assert_eq!(agent.auto_retry, Some(auto_retry));
+            let updated = app
+                .event_hub
+                .events_after(0)
+                .into_iter()
+                .find_map(|(_, event)| match event.data {
+                    crate::api::schema::EventData::PaneUpdated { pane } => pane.auto_retry,
+                    _ => None,
+                })
+                .expect("pane.updated event includes auto_retry");
+            assert_eq!(updated.attempts, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn freebuff_retry_modal_auto_retry_requires_modal_rule_and_modal_state() {
+        for (rule, agent, state, visible_blocker) in [
+            (
+                "freebuff_takeover_prompt",
+                Agent::Freebuff,
+                AgentState::Blocked,
+                true,
+            ),
+            (
+                crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID,
+                Agent::Pi,
+                AgentState::Blocked,
+                true,
+            ),
+            (
+                crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID,
+                Agent::Freebuff,
+                AgentState::Blocked,
+                false,
+            ),
+            (
+                crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID,
+                Agent::Freebuff,
+                AgentState::Idle,
+                false,
+            ),
+        ] {
+            let mut app = app_with_agent();
+            let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+            let terminal_id = app.state.workspaces[0].tabs[0].panes[&pane_id]
+                .attached_terminal_id
+                .clone();
+            app.state
+                .terminals
+                .get_mut(&terminal_id)
+                .unwrap()
+                .set_detected_state_with_visible_blocker(
+                    Some(agent),
+                    state,
+                    visible_blocker,
+                    false,
+                    false,
+                );
+            let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+            app.state.insert_test_runtime(pane_id, runtime);
+
+            app.handle_internal_event(crate::events::AppEvent::FreebuffRetryModalDetected {
+                pane_id,
+                rule_id: rule.to_string(),
+                observed_at_unix_ms: 5678,
+            });
+
+            assert!(rx.try_recv().is_err());
+            assert!(app.state.terminals[&terminal_id]
+                .freebuff_auto_retry()
+                .is_none());
+        }
     }
 
     #[test]
