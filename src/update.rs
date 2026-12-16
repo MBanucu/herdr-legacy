@@ -2181,8 +2181,8 @@ fn preserve_preview_channel_for_install(
 
 /// Manual self-update command (`herdr update`).
 pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
-    if cfg!(target_os = "android") {
-        return Err("self-update is disabled for Termux packages; rerun the herdr-termux installer to install a package update".into());
+    if let Some(message) = crate::platform::self_update_disabled_message() {
+        return Err(message.into());
     }
     let channel = UpdateChannel::configured();
 
@@ -2428,7 +2428,7 @@ fn print_outdated_integration_notice_with_updated_binary(updated_exe: &Path) {
 /// Background update check: only surface availability and release notes.
 /// Runs in a background thread at startup.
 pub fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
-    if cfg!(target_os = "android") {
+    if !crate::platform::background_update_checks_enabled() {
         return;
     }
     crate::logging::update_check_started();
