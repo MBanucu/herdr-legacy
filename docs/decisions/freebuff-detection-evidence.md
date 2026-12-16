@@ -142,3 +142,52 @@ use whole-screen or `whole_recent` matching.
 5. **No rule IDs, priorities, or synthetic screen fixtures were added or
    changed by this audit.** This document is evidence and a follow-up map, not
    a compatibility test that freezes bundled detection rules.
+
+## #97 released-session modal replay (2026-12-16)
+
+Issue #97 added `freebuff_released_session_modal` (blocked, priority 940,
+`visible_blocker = true`, `bottom_non_empty_lines(12)`) to the bundled and
+published manifests, updated together to version `2026.12.16.2`
+(updated_at `2026-12-16T20:36:00Z`, SHA-256
+`91b881cc630ac07c9e76f57df46e2a12679224d45cce859e024c5945e3b63a73`). The
+rule anchors on `This session was released. Choose a model to start a new
+session.` plus `Enter: retry  Esc: back to draft` and excludes live working,
+startup, connection-retry, and normal idle `✕ End session`/prompt chrome.
+The #90 mid-run session-expired Error panel remains distinct and unresolved.
+
+Replay used the exact 69-line capture from the issue snapshot comment on
+Termux/Android with Herdr
+`0.9.5-preview.2026-12-16-95a3f2efb4eb`, Freebuff CLI `0.2.38`, isolated
+named session `smoke-fb97`, and the helper run directory
+`/data/data/com.termux/files/usr/tmp/fb97s` (removed after cleanup). The
+user-global override `~/.config/herdr/agent-detection/freebuff.toml` was
+absent and untouched; no live `w2:p1`/`w4:p1` pane, Freebuff chat directory,
+or credential was accessed.
+
+- **Before:** `herdr agent explain --file <snapshot> --agent freebuff --json`
+  against the bundled `2026.12.16.1` manifest returned `state=idle`,
+  `matched_rule=null`, `fallback_reason=default_known_agent_idle_fallback`,
+  and `visible_idle/working/blocker = false`.
+- **Manifest hot-reload:** `scripts/freebuff_detection_smoke.py stage` staged
+  the exact `2026.12.16.2` manifest into the isolated XDG config; a headless
+  isolated session loaded it via `server reload-agent-manifests`, and
+  `server agent-manifests --json` confirmed `local override` with active
+  version `2026.12.16.2`.
+- **After replay:** `herdr agent explain --file <snapshot> --agent freebuff
+  --json` with the isolated env returned `state=blocked`,
+  `matched_rule=freebuff_released_session_modal` (priority 940, region
+  `bottom_non_empty_lines(12)`), `visible_blocker=true`,
+  `fallback_reason=null`, and manifest version `2026.12.16.2` from the staged
+  override.
+- **Stale-transition guards:** temporary probes appending the modal capture to
+  live chrome each excluded the modal rule (`modal_matched=false`): working
+  status selected `freebuff_working_status`, startup selected
+  `freebuff_startup`, connection retry selected `freebuff_connection_retry`,
+  and active idle selected `prompt_idle`. This matches the issue's observed
+  retry transition, where pressing Enter removed the modal and the resumed
+  prompt settled into `freebuff_working_status` while keeping the same chat
+  session id.
+
+Limitation: the replay validates manifest execution against the saved
+snapshot and temporary guard probes only; no live Freebuff pane was driven,
+and no bundled-rule screen fixtures or tests were added.

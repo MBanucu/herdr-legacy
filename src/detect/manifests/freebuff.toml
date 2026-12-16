@@ -1,7 +1,7 @@
 id = "freebuff"
-version = "2026.12.16.1"
+version = "2026.12.16.2"
 min_engine_version = 1
-updated_at = "2026-12-16T14:55:00Z"
+updated_at = "2026-12-16T20:36:00Z"
 
 # Freebuff (freebuff.com) terminal UI detection based on issue #9 and #32
 # captures.
@@ -14,8 +14,8 @@ updated_at = "2026-12-16T14:55:00Z"
 #   prompt box or compact prompt line, or the connection-retry status line
 #   immediately above the prompt or startup box.
 # - blocked: ask-user dialog ("Some questions for you"), repository trust
-#   prompt, sign-in/login gate and login error screens, or session takeover
-#   prompt.
+#   prompt, sign-in/login gate and login error screens, session takeover
+#   prompt, or the released-session model-retry modal.
 # Unverified permission/tool approval, plan approval, mid-run session-expired,
 # update/restart, and in-turn retry states are intentionally not classified
 # yet. The title is prompt-derived and has no spinner, and stale transcript
@@ -49,6 +49,28 @@ contains = [
 not = [
   { contains = ["✕ End session"] },
   { line_regex = ['^[ \t]*╭─+╮[ \t]*\r?$'] },
+]
+
+[[rules]]
+id = "freebuff_released_session_modal"
+state = "blocked"
+priority = 940
+region = "bottom_non_empty_lines(12)"
+visible_blocker = true
+# Released-session retry modal shown when messaging a stale session; it blocks
+# queued prompts until retry. Old modal text may remain in the bottom region
+# after retry, so every live working/startup/retry and idle prompt state is
+# excluded explicitly.
+contains = [
+  "This session was released. Choose a model to start a new session.",
+  "Enter: retry  Esc: back to draft",
+]
+not = [
+  { contains = ["✕ End session"] },
+  { contains = ["Starting your model session"] },
+  { line_regex = ['^[ \t]*(?:│|❯)[ \t]*(?:▍)?[ \t]*(?:Enter a coding task or / for commands|Add to the current task \(/ for commands)'] },
+  { regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n(?:[ \t]*╭─+╮[ \t]*\r?$|[ \t]*❯[ \t][^\r\n]*\r?$)'] },
+  { regex = ["(?m)^[ \\t]*(?:Can't reach Freebuff's servers\\. Retrying… Try another network\\.|retrying\\.\\.\\.)[ \\t]*\\r?\\n[ \\t]*(?:╭─+╮[ \\t]*\\r?$|┌─+┐[ \\t]*\\r?$|❯[ \\t])"] },
 ]
 
 [[rules]]
