@@ -36,6 +36,17 @@ pkg install curl gawk coreutils
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
+安装器默认使用稳定通道。要在 Termux 上显式安装预览通道，请设置 `HERDR_CHANNEL=preview` 或传入 `--channel preview`：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
+  | HERDR_CHANNEL=preview sh
+curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
+  | sh -s -- --channel preview
+```
+
+安装到 `$PREFIX/bin` 时请使用相同的 `HERDR_INSTALL_DIR`。安装器会校验所选清单的通道和结构，预览版校验 `assets.termux-aarch64.sha256`，稳定版校验 `sha256.termux-aarch64`，并且绝不会隐式切换通道。`HERDR_MANIFEST_URL` 仅用于覆盖传输地址。预览二进制文件通过 `herdr --version` 报告 `<base_version>-preview.<build_id>`。
+
 如果 `$HOME/.local/bin` 不在 `PATH` 中，请加入：
 
 ```bash
@@ -69,7 +80,7 @@ mv "$asset" "$PREFIX/bin/herdr"
 herdr --version
 ```
 
-稳定版清单将 URL 存放在 `assets.termux-aarch64`，将摘要存放在 `sha256.termux-aarch64`。预览版清单将选定 `preview-*` 发布的地址和摘要存放在 `assets.termux-aarch64.url` 和 `assets.termux-aarch64.sha256`。安装器只解析稳定版清单；要在 Termux 上试用预览版，请手动下载并校验预览产物，然后替换已安装的二进制文件。要回到稳定版，请重新运行安装器或使用已校验的稳定版产物替换二进制文件。使用 `herdr channel set` 切换通道不会安装或切换 Termux 二进制文件。
+稳定版清单将 URL 存放在 `assets.termux-aarch64`，将摘要存放在 `sha256.termux-aarch64`。预览版清单将选定 `preview-*` 发布的地址和摘要存放在 `assets.termux-aarch64.url` 和 `assets.termux-aarch64.sha256`。安装器默认选择稳定版，仅在显式请求 `HERDR_CHANNEL=preview` 或 `--channel preview` 时解析预览版；手动替换产物仍可作为后备方式。使用 `herdr channel set` 切换通道不会安装或切换 Termux 二进制文件。
 
 ## 从源码构建
 
@@ -149,7 +160,7 @@ self-update is disabled for Android/Termux builds; update with the install scrip
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
-要在 Termux 上切换稳定版与预览版，请按上面的手动步骤使用所选 `v*` 或 `preview-*` 发布中已校验的产物替换二进制文件，然后重启会话。安装器始终解析稳定版通道，不会静默切换通道。
+要在 Termux 上切换稳定版与预览版，请使用所需通道（预览版使用 `HERDR_CHANNEL=preview` 或 `--channel preview`，稳定版使用默认通道）重新运行安装器，或按上面的手动步骤使用已校验的产物替换二进制文件，然后重启会话。安装器绝不会隐式切换通道。
 
 安装器会替换 `herdr` 二进制文件。要使用新二进制文件，请重启正在运行的会话：用 `herdr server stop` 停止，命名会话使用 `herdr session stop <name>`，然后再次启动 `herdr`。停止服务器会结束窗格进程；保存的布局和符合条件的智能体会话会在下次启动时恢复。
 

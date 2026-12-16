@@ -137,6 +137,8 @@
         "distribution/install.ps1",
         "distribution/install.sh",
         "scripts/test_unix_installer.py",
+        "scripts/windows_arm64_installer_test.ps1",
+        "scripts/windows_install_conpty_package_test.ps1",
         "src/remote/attach.rs",
         "src/update.rs"
       ]

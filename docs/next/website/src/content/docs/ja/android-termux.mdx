@@ -36,6 +36,17 @@ pkg install curl gawk coreutils
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
+インストーラーはデフォルトで安定版チャンネルを使います。Termux でプレビューチャンネルを明示的にインストールするには、`HERDR_CHANNEL=preview` を設定するか `--channel preview` を渡します:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
+  | HERDR_CHANNEL=preview sh
+curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
+  | sh -s -- --channel preview
+```
+
+`$PREFIX/bin` にインストールする場合は同じ `HERDR_INSTALL_DIR` を使ってください。インストーラーは選択したマニフェストのチャンネルとスキーマを検証し、プレビューでは `assets.termux-aarch64.sha256`、安定版では `sha256.termux-aarch64` を検証して、チャンネルを暗黙に切り替えません。`HERDR_MANIFEST_URL` は転送先の上書きにすぎません。プレビューバイナリは `herdr --version` で `<base_version>-preview.<build_id>` を報告します。
+
 `$HOME/.local/bin` が `PATH` にない場合は追加します:
 
 ```bash
@@ -69,7 +80,7 @@ mv "$asset" "$PREFIX/bin/herdr"
 herdr --version
 ```
 
-安定版マニフェストでは URL は `assets.termux-aarch64`、ダイジェストは `sha256.termux-aarch64` に格納されます。プレビュー版マニフェストでは、選択した `preview-*` リリースの `assets.termux-aarch64.url` と `assets.termux-aarch64.sha256` に格納されます。インストーラーは安定版マニフェストのみを解決します。Termux でプレビューを試すには、プレビュー版アセットを手動でダウンロードして検証し、インストール済みバイナリを置き換えてください。安定版に戻すには、インストーラーを再実行するか、検証済みの安定版アセットでバイナリを置き換えます。`herdr channel set` でチャンネルを変更しても、Termux のバイナリはインストールまたは切り替えされません。
+安定版マニフェストでは URL は `assets.termux-aarch64`、ダイジェストは `sha256.termux-aarch64` に格納されます。プレビュー版マニフェストでは、選択した `preview-*` リリースの `assets.termux-aarch64.url` と `assets.termux-aarch64.sha256` に格納されます。インストーラーはデフォルトで安定版を選択し、`HERDR_CHANNEL=preview` または `--channel preview` を明示的に指定した場合にのみプレビュー版を解決します。手動でのアセット置き換えも代替手段として使えます。`herdr channel set` でチャンネルを変更しても、Termux のバイナリはインストールまたは切り替えされません。
 
 ## ソースからビルド
 
@@ -149,7 +160,7 @@ self-update is disabled for Android/Termux builds; update with the install scrip
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
-Termux で安定版とプレビュー版を行き来するには、上記の手動手順で選択した `v*` または `preview-*` リリースの検証済みアセットを使ってバイナリを置き換え、セッションを再起動します。インストーラーは常に安定版チャンネルを解決し、チャンネルを暗黙に切り替えません。
+Termux で安定版とプレビュー版を行き来するには、選択したチャンネル（プレビューは `HERDR_CHANNEL=preview` または `--channel preview`、安定版はデフォルト）でインストーラーを再実行するか、上記の手動手順で検証済みアセットを使ってバイナリを置き換え、セッションを再起動します。インストーラーはチャンネルを暗黙に切り替えません。
 
 インストーラーは `herdr` バイナリを置き換えます。新しいバイナリを使うには実行中のセッションを再起動します。`herdr server stop` で停止するか、名前付きセッションなら `herdr session stop <name>` で停止してから、再び `herdr` を起動します。サーバーを停止するとペインプロセスは終了しますが、保存済みレイアウトと対象エージェントのセッションは次回起動時に復元されます。
 

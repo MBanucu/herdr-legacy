@@ -55,7 +55,7 @@ fork-profile and CI-matrix change, not a manifest-schema change.
 | Fork `preview-*` / `v*` tags, releases, asset digests | Fork | Immutable; append-only history |
 | Fork asset profile and validation | Fork | Defined in `scripts/fork_release_profile.py`; keep upstream schema/provenance |
 | `src/update.rs`, `src/remote/attach.rs` manifest URLs | Fork build identity | Fork builds fetch fork-owned manifests, not upstream `herdr.dev` |
-| `distribution/install.sh`, Windows installer defaults | Fork | Stable-channel installers resolve the fork stable manifest; preview is explicit |
+| `distribution/install.sh`, Windows installer defaults | Fork | Stable default resolves the fork stable manifest; preview is explicit via `HERDR_CHANNEL=preview` / `--channel preview` |
 | Termux update behavior | Fork Android policy | Out-of-band only; in-app self-update and background checks stay disabled |
 
 Current manifest state: `distribution/latest.json` remains an unmodified
@@ -80,7 +80,11 @@ herdr update                  # update from the selected fork channel
 ```
 
 - Stable is the default for new direct installs. Preview is opt-in and may
-  regress.
+  regress; select it at install time with `HERDR_CHANNEL=preview` or
+  `--channel preview`, or later with `herdr channel set preview`.
+- Preview builds default to the preview update channel on every platform when
+  config does not override `[update].channel`, so a directly installed preview
+  stays on preview until it is switched back deliberately.
 - `herdr update`, background update checks, and remote server provisioning use
   the fork manifests. They must not update a fork binary from upstream
   `herdr.dev` manifests.
@@ -101,14 +105,17 @@ manifest key in both channels, but updates are always out-of-band:
 - Background update checks are disabled.
 - `herdr channel set` prints that guidance and does not install or switch a
   binary.
-- Stable installs use the fork installer (which resolves
+- Stable installs use the fork installer (default channel, resolving
   `distribution/latest.json`) or a manually downloaded `v*` asset verified
   against `sha256.termux-aarch64`.
-- Preview installs are manual: download `herdr-termux-aarch64` from the
-  selected `preview-*` release, verify it against `assets.termux-aarch64.sha256`
-  in `distribution/preview.json`, and replace the installed binary. To return
-  to stable, rerun the fork installer or replace the binary with the verified
-  stable asset.
+- Preview installs use the same installer with explicit `HERDR_CHANNEL=preview`
+  or `--channel preview`, resolving `distribution/preview.json` and verifying
+  `assets.termux-aarch64.sha256`; a manually downloaded verified preview asset
+  remains an alternative. To return to stable, rerun the installer with the
+  default stable channel. The installer never switches channels implicitly.
+- Preview builds carry preview identity (`-preview.<build_id>`) through the
+  Termux workflow inputs, so Termux preview binaries report their preview build
+  in `herdr --version`.
 - Restart the running session after replacing the binary. Stopping a server
   ends pane processes; saved layout and eligible agent sessions restore on the
   next start.
@@ -120,12 +127,26 @@ and the staged [Android and Termux guide](../next/website/src/content/docs/andro
 
 ### Installers
 
-`distribution/install.sh` is a stable-channel installer and resolves the fork
-stable manifest; `HERDR_MANIFEST_URL` is a transport/test override, not a
-channel switch. Fork-distributed Windows installers use the same fork manifest
-defaults. Preview installs are explicit and must parse preview manifest asset
-objects (`url` + `sha256`), not the stable string URL/sha maps. Installers must
-never silently switch channels.
+`distribution/install.sh` defaults to the stable channel and resolves the fork
+stable manifest; `HERDR_CHANNEL=preview` or `--channel preview` selects
+`distribution/preview.json`. It parses both canonical schemas (stable flat
+string assets with top-level `sha256`; preview asset objects with `url` +
+`sha256`), reads only top-level `assets`, validates any manifest `channel`
+field, and fails on channel/schema mismatch. `HERDR_MANIFEST_URL` is a
+transport/test override, not a channel switch. Fork-distributed Windows
+installers use the same explicit `-Channel`/`HERDR_CHANNEL` selection and
+schema validation. Invalid channels or arguments and manifest mismatches fail
+without replacing an existing binary, and no installer silently switches
+channels.
+
+Explicit preview installs:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/refs/heads/master/distribution/install.sh \
+  | HERDR_CHANNEL=preview sh
+curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/refs/heads/master/distribution/install.sh \
+  | sh -s -- --channel preview
+```
 
 ## Maintainer release checklist
 
