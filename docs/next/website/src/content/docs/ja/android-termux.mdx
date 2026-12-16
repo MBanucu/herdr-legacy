@@ -57,16 +57,19 @@ herdr --version
 
 ### リリースアセットを手動でインストール
 
-fork のリリースから `herdr-termux-aarch64` をダウンロードするか (`distribution/latest.json` マニフェストに URL と SHA-256 が記載されています)、`termux-*` タグのリリースから `herdr` と `herdr.sha256` をダウンロードします。実行前に SHA-256 を検証してください:
+fork のリリースは両方のチャンネルで `herdr-termux-aarch64` を公開しており、独立した `termux-*` タグのリリースはありません。安定版は `distribution/latest.json` に記載された `v*` リリースから、プレビュー版は `distribution/preview.json` で選択した `preview-*` リリースからダウンロードします。実行前に、対応するマニフェストの SHA-256 を検証してください:
 
 ```bash
 release_url=https://github.com/MBanucu/herdr/releases/download/<release-tag>/herdr-termux-aarch64
-curl -fsSL -o "$PREFIX/bin/herdr" "$release_url"
-chmod +x "$PREFIX/bin/herdr"
+asset="${TMPDIR:-$PREFIX/tmp}/herdr-termux-aarch64"
+curl -fsSL -o "$asset" "$release_url"
+sha256sum "$asset"
+chmod +x "$asset"
+mv "$asset" "$PREFIX/bin/herdr"
 herdr --version
 ```
 
-プレビューまたは安定版リリースの場合は、インストール前にダウンロードしたファイルの `sha256sum` とマニフェストの `sha256.termux-aarch64` の値を比較してください。`termux-*` タグのリリースの場合は、`herdr` があるディレクトリで `sha256sum -c herdr.sha256` を実行してください。
+安定版マニフェストでは URL は `assets.termux-aarch64`、ダイジェストは `sha256.termux-aarch64` に格納されます。プレビュー版マニフェストでは、選択した `preview-*` リリースの `assets.termux-aarch64.url` と `assets.termux-aarch64.sha256` に格納されます。インストーラーは安定版マニフェストのみを解決します。Termux でプレビューを試すには、プレビュー版アセットを手動でダウンロードして検証し、インストール済みバイナリを置き換えてください。安定版に戻すには、インストーラーを再実行するか、検証済みの安定版アセットでバイナリを置き換えます。`herdr channel set` でチャンネルを変更しても、Termux のバイナリはインストールまたは切り替えされません。
 
 ## ソースからビルド
 
@@ -146,6 +149,8 @@ self-update is disabled for Android/Termux builds; update with the install scrip
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
+Termux で安定版とプレビュー版を行き来するには、上記の手動手順で選択した `v*` または `preview-*` リリースの検証済みアセットを使ってバイナリを置き換え、セッションを再起動します。インストーラーは常に安定版チャンネルを解決し、チャンネルを暗黙に切り替えません。
+
 インストーラーは `herdr` バイナリを置き換えます。新しいバイナリを使うには実行中のセッションを再起動します。`herdr server stop` で停止するか、名前付きセッションなら `herdr session stop <name>` で停止してから、再び `herdr` を起動します。サーバーを停止するとペインプロセスは終了しますが、保存済みレイアウトと対象エージェントのセッションは次回起動時に復元されます。
 
 ### アンインストール
@@ -181,7 +186,7 @@ rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/herdr"
 | SSH とリモートブリッジ | `/data/data/com.termux/files/usr/etc/ssh/ssh_config` を使用します。Termux プレフィックスでは OpenSSH の制御ソケット名に十分な余裕がないため、SSH 多重化は無効です。`/tmp` へのフォールバックは行わず、リモートブリッジのパスが長すぎる場合はエラーを報告します。 |
 | PTY とターミナル | 共有 Unix PTY バックエンドと同梱の libghostty ターミナルで対応しています。 |
 
-Freebuff のセッション検出は Herdr に組み込まれており、インテグレーションは不要です。Termux ではオープンファイル検査がベストエフォートのため、オープンディスクリプタの証拠が空か読めない場合、Herdr はそのプロジェクトの Freebuff ログだけをフォアグラウンド PID でスキャンして続行します。アクティブなチャットを証明できる場合は `freebuff --continue <id>` で復元し、できない場合は通常のシェルとして復元します。
+Freebuff のセッション検出は Herdr に組み込まれており、インテグレーションは不要です ([インテグレーション](/ja/docs/integrations/#freebuff)を参照)。Termux ではオープンファイル検査がベストエフォートのため、オープンディスクリプタの証拠が空か読めない場合、Herdr はそのプロジェクトの Freebuff ログだけをフォアグラウンド PID でスキャンして続行します。アクティブなチャットを証明できる場合は `freebuff --continue <id>` で復元し、できない場合は通常のシェルとして復元します。
 
 ## 動作確認チェックリスト
 

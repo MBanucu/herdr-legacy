@@ -45,6 +45,9 @@ rules when upstream updates the vendored source. See
 - [Fork release, asset, and update-channel contract](fork-release-update-contract.md)
   — fork release profile, generated manifests, immutable release safeguards,
   update endpoints, and installer policy.
+- [Fork release, update, and maintainer release policy](fork-release-policy.md)
+  — maintainer release checklist, user-facing channel/update guidance, legacy
+  manifest repair, and incident rollback/recovery.
 - [Android/Termux platform contract](android-termux-platform-contract.md) —
   fork-owned Android target, platform provider boundary, disabled self-update,
   and portable-pty patch 0005 disposition.
