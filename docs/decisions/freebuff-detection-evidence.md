@@ -153,7 +153,8 @@ published manifests, updated together to version `2026.12.16.2`
 rule anchors on `This session was released. Choose a model to start a new
 session.` plus `Enter: retry  Esc: back to draft` and excludes live working,
 startup, connection-retry, and normal idle `✕ End session`/prompt chrome.
-The #90 mid-run session-expired Error panel remains distinct and unresolved.
+The #90 mid-run session-expired Error panel is classified by the separate
+`freebuff_session_expired_error` rule recorded below.
 
 Replay used the exact 69-line capture from the issue snapshot comment on
 Termux/Android with Herdr
@@ -191,3 +192,72 @@ or credential was accessed.
 Limitation: the replay validates manifest execution against the saved
 snapshot and temporary guard probes only; no live Freebuff pane was driven,
 and no bundled-rule screen fixtures or tests were added.
+
+## #90 mid-run session-expired Error panel replay (2026-12-16)
+
+Issue #90 added `freebuff_session_expired_error` (`blocked`, priority `930`,
+`visible_blocker = true`, `bottom_non_empty_lines(12)`) to the bundled and
+published manifests, updated together to version `2026.12.16.3`
+(updated_at `2026-12-16T21:18:00Z`, SHA-256
+`622200c07bf4d746279baa717e9455eecbf1146e0d839ee746f6469c972913be`). The
+rule anchors on the rendered Error panel (`Error` plus the full `Your free
+session ended, so the agent stopped here. Send a message to start a new
+session and continue.` row) in the live bottom region. It does not exclude
+the rounded composer, which remains present on this screen, and explicitly
+excludes live working-status, startup, connection-retry, active-idle
+(`✕ End session`), and new-chat-idle (`Chat: New chat`) chrome. The
+`freebuff_released_session_modal` rule keeps priority `940`, so the modal is
+still selected when it coexists with the Error panel in one viewport.
+
+Replay used the exact 69-line snapshots from the issue comments on
+Termux/Android with Herdr
+`0.9.5-preview.2026-12-16-95a3f2efb4eb`, Freebuff CLI `0.2.38`, isolated
+headless session `smoke-fb90new`, and the helper run directory
+`/data/data/com.termux/files/usr/tmp/fb90new` (removed after cleanup). The
+user-global override `~/.config/herdr/agent-detection/freebuff.toml` was
+absent and untouched; no live `w2:p1`/`w4:p1` pane, Freebuff chat directory,
+or credential was accessed.
+
+- **Before (`2026.12.16.2`):** `herdr agent explain --file <snapshot>
+  --agent freebuff --json` returned `state=idle`, `matched_rule=null`,
+  `fallback_reason=default_known_agent_idle_fallback`, and
+  `visible_idle/working/blocker = false` for both the original and recurring
+  Error-panel snapshots. The released-session modal snapshots selected
+  `freebuff_released_session_modal`; the working snapshots selected
+  `freebuff_working_status`.
+- **Manifest hot-reload:** `scripts/freebuff_detection_smoke.py stage` staged
+  the exact `2026.12.16.3` manifest into the isolated XDG config; the
+  headless isolated server loaded it via `server reload-agent-manifests`, and
+  `server agent-manifests --json` confirmed `local override` with active
+  version `2026.12.16.3`.
+- **After replay:** both Error-panel snapshots returned `state=blocked`,
+  `matched_rule=freebuff_session_expired_error` (priority `930`, region
+  `bottom_non_empty_lines(12)`), `visible_blocker=true`,
+  `fallback_reason=null`, and manifest version `2026.12.16.3` from the staged
+  override.
+- **Modal coexistence:** both real Error-panel-plus-modal snapshots returned
+  `state=blocked` and selected `freebuff_released_session_modal` (priority
+  `940`, `visible_blocker=true`). In one snapshot both rules evaluated true
+  (`freebuff_session_expired_error` at `930` and
+  `freebuff_released_session_modal` at `940`), and the modal rule won by
+  priority; in the other the Error row sat outside the bottom 12 non-empty
+  lines and only the modal rule matched. The already-merged modal
+  classification is preserved.
+- **Live working snapshots:** both the post-retry working capture and the
+  capture showing old Error-panel rows in the transcript returned
+  `state=working` with `freebuff_working_status`,
+  `visible_working=true`, and the session-expired rule did not match.
+- **Stale-transition guard probes:** temporary probes placing the exact Error
+  panel above live chrome in the same bottom 12 non-empty lines each
+  excluded `freebuff_session_expired_error`: working status selected
+  `freebuff_working_status`, startup selected `freebuff_startup`,
+  connection retry selected `freebuff_connection_retry`, active idle selected
+  `prompt_idle`, and new-chat idle selected `prompt_idle`. No probe or
+  bundled-rule screen fixture/test was committed.
+
+Limitation: the replay validates manifest execution against the issue's saved
+snapshots and temporary guard probes only; no live Freebuff pane was driven,
+and no bundled-rule screen fixtures or tests were added. Both HTTP `410` and
+HTTP `428` were observed in the issue to render this same Error panel, so the
+rule keys only on visible UI text and chrome; compact-height layouts and other
+Error-panel copy variants were not independently replayed.
