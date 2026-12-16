@@ -51,6 +51,7 @@
         "docs/decisions/fork-release-update-contract.md",
         "docs/decisions/fork-upstream-ownership.json",
         "docs/decisions/fork-upstream-sync.md",
+        "docs/decisions/freebuff-detection-evidence.md",
         "docs/decisions/freebuff-session-identity.md"
       ]
     },
