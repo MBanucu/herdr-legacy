@@ -53,6 +53,7 @@
         "docs/decisions/fork-upstream-sync.md",
         "docs/decisions/freebuff-detection-evidence.md",
         "docs/decisions/freebuff-detection-smoke-procedure.md",
+        "docs/decisions/freebuff-manifest-sync.md",
         "docs/decisions/freebuff-session-identity.md"
       ]
     },
@@ -74,6 +75,16 @@
       "paths": [
         "scripts/fork_sync_check.py",
         "scripts/test_fork_sync_check.py"
+      ]
+    },
+    {
+      "id": "fork-agent-detection-validator",
+      "category": "shared-fork-feature",
+      "surface": "Agent detection manifest validator drift guard and tests",
+      "reason": "Rejects published manifests newer than bundled and keeps exact catalog compatibility exceptions rather than masking drift; generic validator tightening that can be upstreamed through accepted contribution rules.",
+      "paths": [
+        "scripts/agent_detection_manifest_check.py",
+        "scripts/test_agent_detection_manifest_check.py"
       ]
     },
     {

@@ -18,6 +18,11 @@ with guarded staging, reload, capture, and cleanup helpers in
 for these versions; new runs should follow that procedure and record the same
 versioned per-state results.
 
+The #80 manifest update that addresses the evidenced gaps below, its
+bundled/published synchronization and catalog-exception rule, and live
+revalidation against Freebuff 0.2.38 are recorded in
+[`freebuff-manifest-sync.md`](freebuff-manifest-sync.md).
+
 ## Version and method
 
 | Item | Value |
