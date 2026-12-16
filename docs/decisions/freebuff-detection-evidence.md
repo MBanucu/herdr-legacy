@@ -197,12 +197,14 @@ and no bundled-rule screen fixtures or tests were added.
 
 Issue #90 added `freebuff_session_expired_error` (`blocked`, priority `930`,
 `visible_blocker = true`, `bottom_non_empty_lines(12)`) to the bundled and
-published manifests, updated together to version `2026.12.16.3`
-(updated_at `2026-12-16T21:18:00Z`, SHA-256
-`622200c07bf4d746279baa717e9455eecbf1146e0d839ee746f6469c972913be`). The
-rule anchors on the rendered Error panel (`Error` plus the full `Your free
-session ended, so the agent stopped here. Send a message to start a new
-session and continue.` row) in the live bottom region. It does not exclude
+published manifests, updated together to version `2026.12.16.4`
+(updated_at `2026-12-16T21:22:00Z`, SHA-256
+`350ce22a9386b08f045cfdae1f6279640cf83870f15cdd803dc5215b8e8f61fe`). The
+rule anchors on the rendered Error panel (`Error` plus a wrap-tolerant exact
+word-sequence regex for `Your free session ended, so the agent stopped here.
+Send a message to start a new session and continue.`) in the live bottom
+region. The regex allows whitespace, box borders, and observed scrollbar
+glyphs between words so narrow-pane wraps still match. It does not exclude
 the rounded composer, which remains present on this screen, and explicitly
 excludes live working-status, startup, connection-retry, active-idle
 (`✕ End session`), and new-chat-idle (`Chat: New chat`) chrome. The
@@ -212,8 +214,8 @@ still selected when it coexists with the Error panel in one viewport.
 Replay used the exact 69-line snapshots from the issue comments on
 Termux/Android with Herdr
 `0.9.5-preview.2026-12-16-95a3f2efb4eb`, Freebuff CLI `0.2.38`, isolated
-headless session `smoke-fb90new`, and the helper run directory
-`/data/data/com.termux/files/usr/tmp/fb90new` (removed after cleanup). The
+headless session `smoke-fb90wrap`, and the helper run directory
+`/data/data/com.termux/files/usr/tmp/fb90wrap` (removed after cleanup). The
 user-global override `~/.config/herdr/agent-detection/freebuff.toml` was
 absent and untouched; no live `w2:p1`/`w4:p1` pane, Freebuff chat directory,
 or credential was accessed.
@@ -226,15 +228,21 @@ or credential was accessed.
   `freebuff_released_session_modal`; the working snapshots selected
   `freebuff_working_status`.
 - **Manifest hot-reload:** `scripts/freebuff_detection_smoke.py stage` staged
-  the exact `2026.12.16.3` manifest into the isolated XDG config; the
+  the exact `2026.12.16.4` manifest into the isolated XDG config; the
   headless isolated server loaded it via `server reload-agent-manifests`, and
   `server agent-manifests --json` confirmed `local override` with active
-  version `2026.12.16.3`.
+  version `2026.12.16.4`.
 - **After replay:** both Error-panel snapshots returned `state=blocked`,
   `matched_rule=freebuff_session_expired_error` (priority `930`, region
   `bottom_non_empty_lines(12)`), `visible_blocker=true`,
-  `fallback_reason=null`, and manifest version `2026.12.16.3` from the staged
+  `fallback_reason=null`, and manifest version `2026.12.16.4` from the staged
   override.
+- **Wrapped-width replay probes:** temporary probes wrapping the issue's
+  exact Error-panel message at narrow widths of 44, 52, and 60 columns
+  (including box borders and observed right-edge scrollbar glyphs), plus a
+  plain newline-only reflow, all matched
+  `freebuff_session_expired_error` (`blocked`, `visible_blocker=true`,
+  priority `930`, manifest `2026.12.16.4`).
 - **Modal coexistence:** both real Error-panel-plus-modal snapshots returned
   `state=blocked` and selected `freebuff_released_session_modal` (priority
   `940`, `visible_blocker=true`). In one snapshot both rules evaluated true
@@ -256,8 +264,8 @@ or credential was accessed.
   bundled-rule screen fixture/test was committed.
 
 Limitation: the replay validates manifest execution against the issue's saved
-snapshots and temporary guard probes only; no live Freebuff pane was driven,
-and no bundled-rule screen fixtures or tests were added. Both HTTP `410` and
-HTTP `428` were observed in the issue to render this same Error panel, so the
-rule keys only on visible UI text and chrome; compact-height layouts and other
-Error-panel copy variants were not independently replayed.
+snapshots and temporary guard and wrapped-width probes only; no live Freebuff
+pane was driven, and no bundled-rule screen fixtures or tests were added. Both
+HTTP `410` and HTTP `428` were observed in the issue to render this same Error
+panel, so the rule keys only on visible UI text and chrome; compact-height
+layouts and other Error-panel copy variants were not independently replayed.

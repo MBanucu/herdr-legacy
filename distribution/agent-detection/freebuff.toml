@@ -1,7 +1,7 @@
 id = "freebuff"
-version = "2026.12.16.3"
+version = "2026.12.16.4"
 min_engine_version = 1
-updated_at = "2026-12-16T21:18:00Z"
+updated_at = "2026-12-16T21:22:00Z"
 
 # Freebuff (freebuff.com) terminal UI detection based on issue #9 and #32
 # captures.
@@ -59,13 +59,17 @@ priority = 930
 region = "bottom_non_empty_lines(12)"
 visible_blocker = true
 # Mid-run free-session-expired Error panel (HTTP 410 and 428 render the same
-# visible UI). The rounded composer stays live, so prompt-box borders and
-# placeholder text are not exclusion gates. Old Error text can remain above
-# resumed working/startup/retry or idle chrome; exclude each live state. The
+# visible UI). The long message row is matched with wrap-tolerant whitespace
+# and optional box-border/scrollbar glyphs so narrow panes still match. The rounded
+# composer stays live, so prompt-box borders and placeholder text are not
+# exclusion gates. Old Error text can remain above resumed
+# working/startup/retry or idle chrome; exclude each live state. The
 # higher-priority released-session modal wins when both panels are visible.
 contains = [
   "Error",
-  "Your free session ended, so the agent stopped here. Send a message to start a new session and continue.",
+]
+regex = [
+  'Your[ \t\r\n│█▄]+free[ \t\r\n│█▄]+session[ \t\r\n│█▄]+ended,[ \t\r\n│█▄]+so[ \t\r\n│█▄]+the[ \t\r\n│█▄]+agent[ \t\r\n│█▄]+stopped[ \t\r\n│█▄]+here\.[ \t\r\n│█▄]+Send[ \t\r\n│█▄]+a[ \t\r\n│█▄]+message[ \t\r\n│█▄]+to[ \t\r\n│█▄]+start[ \t\r\n│█▄]+a[ \t\r\n│█▄]+new[ \t\r\n│█▄]+session[ \t\r\n│█▄]+and[ \t\r\n│█▄]+continue\.',
 ]
 not = [
   { contains = ["✕ End session"] },
