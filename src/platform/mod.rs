@@ -6,6 +6,34 @@
 #[cfg(target_os = "android")]
 mod android;
 
+/// Availability of an Android-sensitive platform capability.
+///
+/// `BestEffort` callers must tolerate empty or missing facts without treating
+/// them as an error. `Disabled` callers must skip the operation entirely and
+/// use a documented fallback instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapabilitySupport {
+    Supported,
+    // Constructed by the Android provider; non-Android providers only use
+    // Supported/Disabled.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    BestEffort,
+    Disabled,
+}
+
+impl CapabilitySupport {
+    pub(crate) const fn available(self) -> bool {
+        !matches!(self, Self::Disabled)
+    }
+}
+
+/// App config/state path resolution policy supplied by the platform provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AppPathPolicy {
+    pub(crate) honors_xdg_env: bool,
+    pub(crate) home_fallback: bool,
+}
+
 /// Fallback used when neither config nor SHELL selects an interactive shell.
 #[cfg(not(windows))]
 pub(crate) const DEFAULT_PANE_SHELL: &str = {
@@ -110,6 +138,132 @@ pub(crate) const fn background_update_checks_enabled() -> bool {
     }
 }
 
+/// Config and state directory path resolution policy for shared callers.
+pub(crate) const fn app_path_policy() -> AppPathPolicy {
+    #[cfg(target_os = "android")]
+    {
+        android::APP_PATHS
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        AppPathPolicy {
+            honors_xdg_env: true,
+            home_fallback: true,
+        }
+    }
+}
+
+/// Process/foreground/session inspection availability for shared callers.
+pub(crate) const fn process_inspection_capability() -> CapabilitySupport {
+    #[cfg(target_os = "android")]
+    {
+        android::PROCESS_INSPECTION
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+            CapabilitySupport::Supported
+        } else {
+            CapabilitySupport::Disabled
+        }
+    }
+}
+
+/// Process open-file descriptor inspection availability for shared callers.
+pub(crate) const fn process_open_file_inspection_capability() -> CapabilitySupport {
+    #[cfg(target_os = "android")]
+    {
+        android::PROCESS_OPEN_FILE_INSPECTION
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if cfg!(target_os = "linux") {
+            CapabilitySupport::Supported
+        } else {
+            CapabilitySupport::Disabled
+        }
+    }
+}
+
+/// Interactive PTY launch availability for shared callers.
+pub(crate) const fn pty_capability() -> CapabilitySupport {
+    #[cfg(target_os = "android")]
+    {
+        android::PTY
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if cfg!(any(unix, windows)) {
+            CapabilitySupport::Supported
+        } else {
+            CapabilitySupport::Disabled
+        }
+    }
+}
+
+/// Host power monitor availability for shared callers.
+pub(crate) const fn host_power_monitor_capability() -> CapabilitySupport {
+    #[cfg(target_os = "android")]
+    {
+        android::HOST_POWER_MONITOR
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+            CapabilitySupport::Supported
+        } else {
+            CapabilitySupport::Disabled
+        }
+    }
+}
+
+/// Host shutdown monitor availability for shared callers.
+pub(crate) const fn host_shutdown_monitor_capability() -> CapabilitySupport {
+    #[cfg(target_os = "android")]
+    {
+        android::HOST_SHUTDOWN_MONITOR
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            CapabilitySupport::Supported
+        } else {
+            CapabilitySupport::Disabled
+        }
+    }
+}
+
+/// Whether runtime WSL marker probing is meaningful on this target.
+pub(crate) const fn wsl_detection_enabled() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::WSL_DETECTION
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
+}
+
+pub(crate) const fn self_update_capability() -> CapabilitySupport {
+    #[cfg(target_os = "android")]
+    {
+        android::IN_APP_SELF_UPDATE
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        CapabilitySupport::Supported
+    }
+}
+
+pub(crate) const fn background_update_capability() -> CapabilitySupport {
+    if background_update_checks_enabled() {
+        CapabilitySupport::Supported
+    } else {
+        CapabilitySupport::Disabled
+    }
+}
+
 #[cfg(unix)]
 pub(crate) mod ssh_agent;
 
@@ -131,7 +285,7 @@ pub(crate) struct HostPowerMonitor {
 impl HostPowerMonitor {
     pub(crate) fn start(enabled: bool) -> Self {
         let (sender, events) = tokio::sync::mpsc::unbounded_channel();
-        let task = if enabled {
+        let task = if enabled && host_power_monitor_capability().available() {
             monitor_host_power(sender)
         } else {
             None
@@ -184,7 +338,10 @@ impl HostShutdownMonitor {
         intent: HostShutdownIntentCell,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        let task = monitor_host_shutdown(requested, intent, wake);
+        let task = host_shutdown_monitor_capability()
+            .available()
+            .then(|| monitor_host_shutdown(requested, intent, wake))
+            .flatten();
         Self { task }
     }
 }
@@ -425,6 +582,12 @@ pub(crate) struct PlatformCapabilities {
     pub(crate) live_handoff: bool,
     pub(crate) direct_terminal_attach: bool,
     pub(crate) preserve_legacy_doubled_escape_input: bool,
+    pub(crate) process_inspection: CapabilitySupport,
+    pub(crate) process_open_file_inspection: CapabilitySupport,
+    pub(crate) pty: CapabilitySupport,
+    pub(crate) app_paths: AppPathPolicy,
+    pub(crate) in_app_self_update: CapabilitySupport,
+    pub(crate) background_update_checks: CapabilitySupport,
 }
 
 pub(crate) const fn capabilities() -> PlatformCapabilities {
@@ -432,6 +595,33 @@ pub(crate) const fn capabilities() -> PlatformCapabilities {
         live_handoff: cfg!(unix),
         direct_terminal_attach: cfg!(unix),
         preserve_legacy_doubled_escape_input: cfg!(target_os = "macos"),
+        process_inspection: process_inspection_capability(),
+        process_open_file_inspection: process_open_file_inspection_capability(),
+        pty: pty_capability(),
+        app_paths: app_path_policy(),
+        in_app_self_update: self_update_capability(),
+        background_update_checks: background_update_capability(),
+    }
+}
+
+/// Reject PTY launch before terminal or process setup when the platform has no
+/// PTY capability, so callers report an unsupported platform instead of a
+/// partial launch failure.
+pub(crate) fn ensure_pty_supported() -> std::io::Result<()> {
+    ensure_capability_supported(capabilities().pty, "PTY panes")
+}
+
+fn ensure_capability_supported(
+    support: CapabilitySupport,
+    feature: &'static str,
+) -> std::io::Result<()> {
+    if support.available() {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!("{feature} are not supported on this platform"),
+        ))
     }
 }
 
@@ -1091,6 +1281,28 @@ mod tests {
             background_update_checks_enabled(),
             android::BACKGROUND_UPDATE_CHECKS
         );
+        assert_eq!(app_path_policy(), android::APP_PATHS);
+        assert_eq!(process_inspection_capability(), android::PROCESS_INSPECTION);
+        assert_eq!(
+            process_open_file_inspection_capability(),
+            android::PROCESS_OPEN_FILE_INSPECTION
+        );
+        assert_eq!(pty_capability(), android::PTY);
+        assert_eq!(host_power_monitor_capability(), android::HOST_POWER_MONITOR);
+        assert_eq!(
+            host_shutdown_monitor_capability(),
+            android::HOST_SHUTDOWN_MONITOR
+        );
+        assert_eq!(wsl_detection_enabled(), android::WSL_DETECTION);
+        assert_eq!(self_update_capability(), android::IN_APP_SELF_UPDATE);
+        assert_eq!(
+            background_update_capability(),
+            if android::BACKGROUND_UPDATE_CHECKS {
+                CapabilitySupport::Supported
+            } else {
+                CapabilitySupport::Disabled
+            }
+        );
     }
 
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
@@ -1196,6 +1408,98 @@ mod tests {
             read_limited_reader(input, 16).expect("limited read"),
             LimitedRead::Complete(b"image".to_vec())
         );
+    }
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use super::*;
+
+    #[test]
+    fn capability_support_availability_matches_semantics() {
+        assert!(CapabilitySupport::Supported.available());
+        assert!(CapabilitySupport::BestEffort.available());
+        assert!(!CapabilitySupport::Disabled.available());
+    }
+
+    #[test]
+    fn platform_capabilities_match_platform_provider_selectors() {
+        let capabilities = capabilities();
+        assert_eq!(
+            capabilities.process_inspection,
+            process_inspection_capability()
+        );
+        assert_eq!(
+            capabilities.process_open_file_inspection,
+            process_open_file_inspection_capability()
+        );
+        assert_eq!(capabilities.pty, pty_capability());
+        assert_eq!(capabilities.app_paths, app_path_policy());
+        assert_eq!(capabilities.in_app_self_update, self_update_capability());
+        assert_eq!(
+            capabilities.background_update_checks,
+            background_update_capability()
+        );
+        assert_eq!(
+            capabilities.in_app_self_update.available(),
+            self_update_disabled_message().is_none()
+        );
+        assert_eq!(
+            capabilities.background_update_checks.available(),
+            background_update_checks_enabled()
+        );
+        assert!(capabilities.app_paths.honors_xdg_env);
+        assert!(capabilities.app_paths.home_fallback);
+        if cfg!(any(unix, windows)) {
+            assert_eq!(capabilities.pty, CapabilitySupport::Supported);
+        } else {
+            assert_eq!(capabilities.pty, CapabilitySupport::Disabled);
+        }
+        if cfg!(any(target_os = "linux", target_os = "android")) {
+            assert!(capabilities.process_inspection.available());
+            assert!(capabilities.process_open_file_inspection.available());
+        } else if cfg!(any(target_os = "macos", target_os = "windows")) {
+            assert!(capabilities.process_inspection.available());
+            assert_eq!(
+                capabilities.process_open_file_inspection,
+                CapabilitySupport::Disabled
+            );
+        } else {
+            assert_eq!(capabilities.process_inspection, CapabilitySupport::Disabled);
+            assert_eq!(
+                capabilities.process_open_file_inspection,
+                CapabilitySupport::Disabled
+            );
+        }
+        assert_eq!(
+            host_power_monitor_capability().available(),
+            !cfg!(target_os = "android")
+                && cfg!(any(target_os = "linux", target_os = "macos", windows))
+        );
+        assert_eq!(
+            host_shutdown_monitor_capability().available(),
+            !cfg!(target_os = "android") && cfg!(any(target_os = "linux", target_os = "macos"))
+        );
+        if let Some(message) = self_update_disabled_message() {
+            assert!(message.starts_with("self-update is disabled"));
+        }
+    }
+
+    #[test]
+    fn unsupported_capability_fails_cleanly_for_every_target() {
+        let error = ensure_capability_supported(CapabilitySupport::Disabled, "test feature")
+            .expect_err("disabled capability must fail");
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        assert!(error.to_string().contains("test feature"));
+        assert!(ensure_capability_supported(CapabilitySupport::Supported, "test feature").is_ok());
+        assert!(ensure_capability_supported(CapabilitySupport::BestEffort, "test feature").is_ok());
+    }
+
+    #[test]
+    fn process_probes_degrade_cleanly_for_zero_pid_on_every_target() {
+        assert!(process_cwd(0).is_none());
+        assert!(process_open_file_paths(0).is_empty());
+        assert!(session_processes(0).is_empty());
     }
 }
 

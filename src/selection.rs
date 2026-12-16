@@ -322,6 +322,9 @@ fn is_wsl_for_env(
 }
 
 fn is_wsl() -> bool {
+    if !crate::platform::wsl_detection_enabled() {
+        return false;
+    }
     let os_release = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok();
     let proc_version = std::fs::read_to_string("/proc/version").ok();
     is_wsl_for_env(
