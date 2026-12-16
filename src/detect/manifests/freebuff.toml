@@ -17,8 +17,8 @@ updated_at = "2026-12-16T20:36:00Z"
 #   prompt, sign-in/login gate and login error screens, session takeover
 #   prompt, or the released-session model-retry modal.
 # Unverified permission/tool approval, plan approval, mid-run session-expired,
-# update/restart, and in-turn retry states are intentionally not classified
-# yet. The title is prompt-derived and has no spinner, and stale transcript
+# and update/restart states are intentionally not classified yet.
+# The title is prompt-derived and has no spinner, and stale transcript
 # text is not live state evidence.
 
 [[rules]]

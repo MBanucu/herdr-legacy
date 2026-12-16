@@ -149,7 +149,7 @@ Issue #97 added `freebuff_released_session_modal` (blocked, priority 940,
 `visible_blocker = true`, `bottom_non_empty_lines(12)`) to the bundled and
 published manifests, updated together to version `2026.12.16.2`
 (updated_at `2026-12-16T20:36:00Z`, SHA-256
-`91b881cc630ac07c9e76f57df46e2a12679224d45cce859e024c5945e3b63a73`). The
+`b4dc85d56e06d4fb1fc450606df2f8a61ead04dbd00a1977f8403e9910ddedf6`). The
 rule anchors on `This session was released. Choose a model to start a new
 session.` plus `Enter: retry  Esc: back to draft` and excludes live working,
 startup, connection-retry, and normal idle `✕ End session`/prompt chrome.
