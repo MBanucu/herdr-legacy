@@ -162,7 +162,7 @@ impl StatusCommandGuard {
 }
 
 fn raw_command_argv(command: &str, flag: &str) -> Vec<std::ffi::OsString> {
-    vec!["/bin/sh".into(), flag.into(), command.into()]
+    vec![super::command_shell().into(), flag.into(), command.into()]
 }
 
 pub(crate) fn detached_custom_command_process_platform(command: &str) -> std::process::Command {

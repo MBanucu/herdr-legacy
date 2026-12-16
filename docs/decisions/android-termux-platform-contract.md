@@ -2,6 +2,9 @@
 
 Status: accepted
 Issue: #67 (epic #58)
+Implementation: #68 moved Android shell, path, temp/socket, update, and
+service-monitor policy into `src/platform/android.rs` and removed Android target
+branches from core modules.
 
 ## Decision
 
@@ -118,17 +121,17 @@ is not in scope here.
 
 | Location / site | Current behavior | Classification | Disposition |
 | --- | --- | --- | --- |
-| `src/platform/mod.rs::DEFAULT_PANE_SHELL` | `cfg!(android)` selects Termux `/usr/bin/sh`, otherwise `/bin/sh`. | Runtime capability policy. | Move to Android provider default shell in #68/#69; keep platform-neutral `pane::default_pane_shell` consumer. |
+| `src/platform/android.rs` / `src/platform/mod.rs::DEFAULT_PANE_SHELL` | Selected by the platform dispatcher from `android::DEFAULT_PANE_SHELL` on Android, otherwise `/bin/sh`. | Runtime capability policy. | Done in #68; platform-neutral `pane::default_pane_shell` consumer kept. |
 | `src/platform/mod.rs` cfg gates adding Android to Linux/macOS/shared sets: `launch_executable` exclusion, `detach_server_daemon_command`, `current_process_is_detached_server_daemon`, `REMOTE_BRIDGE_IDLE_TIMEOUT_SUPPORTED`, `linux` module selection, `fallback` exclusion, `available_pane_shell_from_job`, `is_powershell_process_name`, `interactive_unix_shell_command`, `process_agent_hint` fallback, `parse_agent_env_hint`, and related test cfgs | Android compiles the Linux-family provider and shared Unix helpers. | Compile-time platform wiring. | Replace ad-hoc `linux, android` lists with explicit provider selection over shared Unix/Linux base in #68; preserve behavior. |
-| `src/platform/mod.rs` fallback `monitor_host_power` / `monitor_host_shutdown`; `src/platform/linux.rs` gated `shutdown` module and ungated `power` module/re-export; `linux/power.rs` zbus logind watcher | Shutdown is Linux-only; power module still compiles for Android although the module-level fallback also covers Android and returns `None`. | Accidental leakage / service policy not explicit. | Gate logind adapters to Linux and make the Android provider return disabled monitors explicitly in #68/#69; remove duplicate/shadowed wiring. |
-| `src/platform/linux.rs::command_shell` | `cfg!(android)` selects Termux `/usr/bin/sh`; used by `raw_command_argv`, detached custom commands, custom-command PTY builder, and `scrollback_editor_argv`. | Runtime capability policy. | Move to Android provider command-shell capability in #68/#69; shared Linux keeps `/bin/sh`. |
-| `src/platform/unix_common.rs::remote_ssh_config_paths` | Android uses Termux `usr/etc/ssh/ssh_config` and disables multiplexing. | Runtime path/socket policy. | Move to Android provider policy in #68/#69. |
-| `src/platform/unix_common.rs::create_remote_ssh_config_dir` | Android skips the `/tmp` fallback base. | Runtime temp/socket policy. | Move to Android provider policy in #68/#69. |
-| `src/platform/unix_common.rs::remote_bridge_endpoint_path` | Android returns the private-temp short path instead of choosing `/tmp`, allowing an overlong-path error. | Runtime temp/socket policy. | Move to Android provider policy in #68/#69; preserve overlong-path reporting. |
-| `src/update.rs::self_update` and `::auto_update` | `cfg!(android)` returns an explicit self-update error or returns immediately from background update. | Runtime capability policy leaking into core. | Move behind update/platform capability in #68/#69; preserve no-network, no-background-check behavior and explicit error wording alignment. |
+| `src/platform/android.rs` disabled `monitor_host_power` / `monitor_host_shutdown`; `src/platform/linux.rs` Linux-only `shutdown` and `power` modules; `linux/power.rs` zbus logind watcher | Logind adapters compile only for Linux; Android returns disabled `None` monitors explicitly, and the fallback covers only other targets. | Compile-time service policy. | Done in #68. |
+| `src/platform/linux.rs::command_shell` | Reads `platform::command_shell()` from the platform dispatcher; Android supplies Termux `/usr/bin/sh`, shared Linux keeps `/bin/sh`. | Runtime capability policy. | Done in #68. |
+| `src/platform/unix_common.rs::remote_ssh_config_paths` | Reads platform SSH path and multiplexing policy; Android supplies Termux `usr/etc/ssh/ssh_config` and disables multiplexing. | Runtime path/socket policy. | Done in #68. |
+| `src/platform/unix_common.rs::create_remote_ssh_config_dir` | Reads platform SSH temp-fallback policy; Android skips the `/tmp` fallback base. | Runtime temp/socket policy. | Done in #68. |
+| `src/platform/unix_common.rs::remote_bridge_endpoint_path` | Reads platform remote-bridge temp-fallback policy; Android keeps the private-temp short path and overlong-path error. | Runtime temp/socket policy. | Done in #68. |
+| `src/update.rs::self_update` and `::auto_update` | Consume `platform::self_update_disabled_message()` and `platform::background_update_checks_enabled()`; no Android branch remains in core. | Runtime capability policy. | Done in #68; no-network/no-background-check behavior and error wording preserved. |
 | `src/pane.rs` production `default_pane_shell` | Uses `crate::platform::DEFAULT_PANE_SHELL`; no Android target branch. | Shared consumer. | Keep. |
-| `src/pane.rs` test `pane_shell_without_shell_env_uses_termux_prefix` | `#[cfg(target_os = "android")]` asserts Termux default shell path. | Test-only target conditional in core. | Move to platform contract/provider tests or consume exported testable default in #68; avoid hardcoded duplicate path. |
-| `src/platform/mod.rs` tests `detached_custom_command_preserves_unix_login_shell_flag`, `pane_custom_command_builder_preserves_unix_shell_flag`; `src/platform/linux.rs` scrollback test | Tests select expected shell with `cfg!(android)` or `command_shell()`. | Test-only platform expectation. | Test through platform capability/constant in #68/#69; keep platform-owned. |
+| `src/platform/android.rs` provider contract test | Asserts the Termux default shell uses the Termux prefix and policy disables host services. | Platform-owned provider test. | Added in #68; core `pane.rs` Android test removed. |
+| `src/platform/mod.rs` tests `detached_custom_command_preserves_unix_login_shell_flag`, `pane_custom_command_builder_preserves_unix_shell_flag`; `src/platform/linux.rs` scrollback test | Tests select the expected shell through `platform::command_shell()`. | Platform-owned test expectation. | Updated in #68. |
 | `vendor/portable-pty/src/cmdbuilder.rs::get_shell` | Android fallback returns Termux `bash` if executable, else `/system/bin/sh`; not listed in `vendor/portable-pty.patches.md`. | Untracked vendor fork patch. | Track as indexed patch or upstream fix in #70 (see portable-pty decision). |
 | `crates/ghostty-vt/build.rs` | Maps `aarch64-linux-android`/`x86_64-linux-android` to Zig API 24 targets; passes `LIBGHOSTTY_VT_ANDROID_LIBC` via `--libc`. | Build-time platform support. | Keep; document build contract in #71. x86_64 mapping does not imply supported distribution. |
 | `.github/workflows/termux-aarch64.yml` | Reusable NDK/API 24/Zig cross-build producing `herdr-aarch64-linux-android` artifact; verifies bionic/linker64 and 16 KiB page flags. | CI/build support. | Keep; review/align with #68/#71 as needed. |
@@ -141,10 +144,11 @@ is not in scope here.
 
 ## Follow-up implementation plan
 
-1. **#68 — platform/provider isolation.** Introduce the Android provider or
-   shared Unix base + Android overrides, move shell/temp/SSH path/update policy
-   out of `unix_common.rs`, `linux.rs`, `update.rs`, and platform tests, gate
-   logind adapters to Linux, and remove core Android target branches while
+1. **#68 — platform/provider isolation (implemented).** Introduced the Android
+   provider over the shared Unix base + Linux-family implementation, moved
+   shell/temp/SSH path/update policy out of `unix_common.rs`, `linux.rs`,
+   `update.rs`, and platform tests, made Android return disabled service
+   monitors explicitly, and removed core Android target branches while
    preserving non-Android behavior.
 2. **#69 — capability-gated behavior.** Implement the capability outcomes above
    for shells, paths, procfs open-file/process degradation, PTY, self-update,

@@ -3,13 +3,112 @@
 //! Centralizes OS-dependent behavior behind a clean boundary so core
 //! modules don't scatter `#[cfg]` branches through product logic.
 
+#[cfg(target_os = "android")]
+mod android;
+
 /// Fallback used when neither config nor SHELL selects an interactive shell.
 #[cfg(not(windows))]
-pub(crate) const DEFAULT_PANE_SHELL: &str = if cfg!(target_os = "android") {
-    "/data/data/com.termux/files/usr/bin/sh"
-} else {
-    "/bin/sh"
+pub(crate) const DEFAULT_PANE_SHELL: &str = {
+    #[cfg(target_os = "android")]
+    {
+        android::DEFAULT_PANE_SHELL
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        "/bin/sh"
+    }
 };
+
+/// Shell used for detached custom commands, custom-command PTYs, and the
+/// scrollback editor on the shared Unix/Linux-family implementations.
+#[cfg(not(windows))]
+pub(crate) const fn command_shell() -> &'static str {
+    #[cfg(target_os = "android")]
+    {
+        android::COMMAND_SHELL
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        "/bin/sh"
+    }
+}
+
+/// System OpenSSH configuration path for shared Unix transport policy.
+#[cfg(unix)]
+pub(crate) const fn remote_ssh_config_system_path() -> Option<&'static str> {
+    #[cfg(target_os = "android")]
+    {
+        android::SYSTEM_SSH_CONFIG
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Some("/etc/ssh/ssh_config")
+    }
+}
+
+/// Whether OpenSSH control-socket multiplexing fits the platform path limits.
+#[cfg(unix)]
+pub(crate) const fn remote_ssh_multiplexing_enabled() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::SSH_MULTIPLEXING
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
+}
+
+/// Whether SSH private config directories may fall back to `/tmp`.
+#[cfg(unix)]
+pub(crate) const fn remote_ssh_tmp_fallback_enabled() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::SSH_TMP_FALLBACK
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
+}
+
+/// Whether a remote bridge socket may fall back to `/tmp` when the private
+/// temporary directory is too long for a Unix socket path.
+#[cfg(unix)]
+pub(crate) const fn remote_bridge_tmp_fallback_enabled() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::REMOTE_BRIDGE_TMP_FALLBACK
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
+}
+
+/// Explicit message when in-app self-update is disabled on this platform.
+pub(crate) const fn self_update_disabled_message() -> Option<&'static str> {
+    #[cfg(target_os = "android")]
+    {
+        android::SELF_UPDATE_DISABLED_MESSAGE
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// Whether startup background update checks are enabled on this platform.
+pub(crate) const fn background_update_checks_enabled() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::BACKGROUND_UPDATE_CHECKS
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
+}
 
 #[cfg(unix)]
 pub(crate) mod ssh_agent;
@@ -60,7 +159,15 @@ impl Drop for HostPowerMonitor {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(target_os = "android")]
+use android::{monitor_host_power, monitor_host_shutdown};
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    windows
+)))]
 fn monitor_host_power(
     _sender: tokio::sync::mpsc::UnboundedSender<HostPowerEvent>,
 ) -> Option<tokio::task::JoinHandle<()>> {
@@ -130,7 +237,7 @@ impl HostShutdownIntentCell {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
 fn monitor_host_shutdown(
     _requested: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _intent: HostShutdownIntentCell,
@@ -942,11 +1049,7 @@ mod tests {
     #[test]
     fn detached_custom_command_preserves_unix_login_shell_flag() {
         let cmd = detached_custom_command_process("echo hello");
-        let shell = if cfg!(target_os = "android") {
-            "/data/data/com.termux/files/usr/bin/sh"
-        } else {
-            "/bin/sh"
-        };
+        let shell = command_shell();
         assert_eq!(cmd.get_program(), std::ffi::OsStr::new(shell));
         assert_eq!(
             cmd.get_args().collect::<Vec<_>>(),
@@ -959,16 +1062,34 @@ mod tests {
 
     #[test]
     fn pane_custom_command_builder_preserves_unix_shell_flag() {
-        let shell = if cfg!(target_os = "android") {
-            "/data/data/com.termux/files/usr/bin/sh"
-        } else {
-            "/bin/sh"
-        };
+        let shell = command_shell();
         let expected: Vec<std::ffi::OsString> =
             vec![shell.into(), "-c".into(), "echo hello".into()];
         assert_eq!(
             pane_custom_command_pty_builder("echo hello").get_argv(),
             &expected
+        );
+    }
+
+    #[cfg(target_os = "android")]
+    #[test]
+    fn platform_selectors_wire_the_android_provider_policy() {
+        assert_eq!(DEFAULT_PANE_SHELL, android::DEFAULT_PANE_SHELL);
+        assert_eq!(command_shell(), android::COMMAND_SHELL);
+        assert_eq!(remote_ssh_config_system_path(), android::SYSTEM_SSH_CONFIG);
+        assert_eq!(remote_ssh_multiplexing_enabled(), android::SSH_MULTIPLEXING);
+        assert_eq!(remote_ssh_tmp_fallback_enabled(), android::SSH_TMP_FALLBACK);
+        assert_eq!(
+            remote_bridge_tmp_fallback_enabled(),
+            android::REMOTE_BRIDGE_TMP_FALLBACK
+        );
+        assert_eq!(
+            self_update_disabled_message(),
+            android::SELF_UPDATE_DISABLED_MESSAGE
+        );
+        assert_eq!(
+            background_update_checks_enabled(),
+            android::BACKGROUND_UPDATE_CHECKS
         );
     }
 
