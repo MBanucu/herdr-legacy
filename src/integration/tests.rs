@@ -5460,9 +5460,16 @@ fn install_freebuff_writes_managed_reporter_and_uninstall_cleans_only_herdr_dir(
     let content = fs::read_to_string(&expected).unwrap();
     assert_eq!(content, FREEBUFF_AGENT_STATE_ASSET);
     assert!(content.contains("// HERDR_INTEGRATION_ID=freebuff"));
-    assert!(content.contains("// HERDR_INTEGRATION_VERSION=1"));
-    assert!(content.contains("\"pane.report_agent_session\""));
+    assert!(content.contains("// HERDR_INTEGRATION_VERSION=2"));
+    assert!(content.contains("export const SOURCE = \"herdr:freebuff\";"));
+    assert!(content.contains("export const AGENT = \"freebuff\";"));
+    assert!(!content.contains("pane.report_agent_session"));
     assert!(!content.contains("\"pane.report_agent\""));
+    assert!(!content.contains("node:fs"));
+    assert!(!content.contains("node:net"));
+    assert!(!content.contains("log.jsonl"));
+    assert!(!content.contains("findActiveChat"));
+    assert!(!content.contains("readTailLines"));
     assert_eq!(
         fs::read_to_string(&unrelated_agent).unwrap(),
         "// user agent\n"
@@ -5579,8 +5586,8 @@ fn freebuff_recommendation_and_status_track_managed_file() {
     assert_eq!(current.state, IntegrationStatusKind::Current);
     assert_eq!(current.path, installed.agent_state_path);
     assert!(!current.needs_install());
-    assert_eq!(freebuff_status().installed_version, Some(1));
-    assert_eq!(freebuff_status().expected_version, 1);
+    assert_eq!(freebuff_status().installed_version, Some(2));
+    assert_eq!(freebuff_status().expected_version, 2);
 
     fs::write(&installed.agent_state_path, "// legacy reporter\n").unwrap();
     let legacy = freebuff_status();
@@ -5599,6 +5606,16 @@ fn freebuff_recommendation_and_status_track_managed_file() {
     let previous = freebuff_status();
     assert_eq!(previous.state, IntegrationStatusKind::Outdated);
     assert_eq!(previous.installed_version, Some(0));
+    assert!(freebuff_recommendation().needs_install());
+
+    fs::write(
+        &installed.agent_state_path,
+        "// HERDR_INTEGRATION_ID=freebuff\n// HERDR_INTEGRATION_VERSION=1\n",
+    )
+    .unwrap();
+    let legacy_reporter = freebuff_status();
+    assert_eq!(legacy_reporter.state, IntegrationStatusKind::Outdated);
+    assert_eq!(legacy_reporter.installed_version, Some(1));
     assert!(freebuff_recommendation().needs_install());
 
     uninstall_freebuff().unwrap();
