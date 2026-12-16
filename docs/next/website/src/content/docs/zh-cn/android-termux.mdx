@@ -57,16 +57,19 @@ herdr --version
 
 ### 手动安装发布产物
 
-从 fork 发布中下载 `herdr-termux-aarch64`（`distribution/latest.json` 清单列出了它的 URL 和 SHA-256），或者从带 `termux-*` 标签的发布中下载 `herdr` 和 `herdr.sha256`。运行前请校验 SHA-256：
+fork 发布在两个通道中都会发布 `herdr-termux-aarch64`，不存在单独的 `termux-*` 标签发布。稳定版请从 `distribution/latest.json` 列出的 `v*` 发布下载，预览版请从 `distribution/preview.json` 选中的 `preview-*` 发布下载。运行前请使用对应清单中的 SHA-256 进行校验：
 
 ```bash
 release_url=https://github.com/MBanucu/herdr/releases/download/<release-tag>/herdr-termux-aarch64
-curl -fsSL -o "$PREFIX/bin/herdr" "$release_url"
-chmod +x "$PREFIX/bin/herdr"
+asset="${TMPDIR:-$PREFIX/tmp}/herdr-termux-aarch64"
+curl -fsSL -o "$asset" "$release_url"
+sha256sum "$asset"
+chmod +x "$asset"
+mv "$asset" "$PREFIX/bin/herdr"
 herdr --version
 ```
 
-对于预览版或稳定版发布，请在安装前将下载文件的 `sha256sum` 与清单中的 `sha256.termux-aarch64` 值比较。对于 `termux-*` 标签发布，请在包含 `herdr` 的目录中运行 `sha256sum -c herdr.sha256`。
+稳定版清单将 URL 存放在 `assets.termux-aarch64`，将摘要存放在 `sha256.termux-aarch64`。预览版清单将选定 `preview-*` 发布的地址和摘要存放在 `assets.termux-aarch64.url` 和 `assets.termux-aarch64.sha256`。安装器只解析稳定版清单；要在 Termux 上试用预览版，请手动下载并校验预览产物，然后替换已安装的二进制文件。要回到稳定版，请重新运行安装器或使用已校验的稳定版产物替换二进制文件。使用 `herdr channel set` 切换通道不会安装或切换 Termux 二进制文件。
 
 ## 从源码构建
 
@@ -146,6 +149,8 @@ self-update is disabled for Android/Termux builds; update with the install scrip
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
+要在 Termux 上切换稳定版与预览版，请按上面的手动步骤使用所选 `v*` 或 `preview-*` 发布中已校验的产物替换二进制文件，然后重启会话。安装器始终解析稳定版通道，不会静默切换通道。
+
 安装器会替换 `herdr` 二进制文件。要使用新二进制文件，请重启正在运行的会话：用 `herdr server stop` 停止，命名会话使用 `herdr session stop <name>`，然后再次启动 `herdr`。停止服务器会结束窗格进程；保存的布局和符合条件的智能体会话会在下次启动时恢复。
 
 ### 卸载
@@ -181,7 +186,7 @@ rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/herdr"
 | SSH 与远程桥接 | 使用 `/data/data/com.termux/files/usr/etc/ssh/ssh_config`。由于 Termux 前缀留给 OpenSSH 控制 socket 名称的空间不足，SSH 多路复用已禁用。不会回退到 `/tmp`；过长的远程桥接路径会报告错误。 |
 | PTY 与终端 | 通过共享 Unix PTY 后端和内嵌 libghostty 终端支持。 |
 
-Freebuff 会话发现内置于 Herdr，无需安装集成。在 Termux 上，打开文件检查是尽力而为的，因此当打开描述符证据为空或不可读时，Herdr 会继续仅按前台 PID 扫描项目自身的 Freebuff 日志。能够证明活动聊天时，Freebuff 窗格使用 `freebuff --continue <id>` 恢复；否则窗格作为普通 shell 恢复。
+Freebuff 会话发现内置于 Herdr，无需安装集成（参见[集成](/zh-cn/docs/integrations/#freebuff)）。在 Termux 上，打开文件检查是尽力而为的，因此当打开描述符证据为空或不可读时，Herdr 会继续仅按前台 PID 扫描项目自身的 Freebuff 日志。能够证明活动聊天时，Freebuff 窗格使用 `freebuff --continue <id>` 恢复；否则窗格作为普通 shell 恢复。
 
 ## 验证清单
 
