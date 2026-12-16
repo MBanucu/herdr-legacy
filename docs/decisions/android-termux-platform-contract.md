@@ -8,6 +8,9 @@ branches from core modules. #69 added explicit capability outcomes and
 fallbacks for shell/path selection, process/session inspection, open-file
 inspection, PTY launch, WSL runtime probing, and self-update/background checks.
 #70 records the portable-pty Android shell fallback as an indexed fork patch.
+#71 documents supported environments, installation, updates, uninstallation,
+build steps, limitations, and a verification checklist in
+`docs/next/website/src/content/docs/android-termux.mdx`.
 
 ## Decision
 
@@ -118,8 +121,9 @@ Android target. `herdr update` fails explicitly with no network or channel
 mutation, and startup does not check for updates, save release notes, or emit
 update-ready events. Updates are installed out-of-band (installer/package
 manager). #69 aligned the error/help/channel guidance to the install-script or
-package-manager update flow without re-enabling in-app self-update; #71 will
-document that flow. Re-enabling Android self-update requires a documented atomic
+package-manager update flow without re-enabling in-app self-update; #71
+documents that flow in the Android and Termux guide. Re-enabling Android
+self-update requires a documented atomic
 replacement path compatible with Termux/bionic and tests, and is not in scope
 here.
 
@@ -139,9 +143,9 @@ here.
 | `src/platform/android.rs` provider contract test | Asserts the Termux default shell uses the Termux prefix and policy disables host services. | Platform-owned provider test. | Added in #68; core `pane.rs` Android test removed. |
 | `src/platform/mod.rs` tests `detached_custom_command_preserves_unix_login_shell_flag`, `pane_custom_command_builder_preserves_unix_shell_flag`; `src/platform/linux.rs` scrollback test | Tests select the expected shell through `platform::command_shell()`. | Platform-owned test expectation. | Updated in #68. |
 | `vendor/portable-pty/src/cmdbuilder.rs::get_shell` | Android fallback returns Termux `bash` if executable, else `/system/bin/sh`; tracked by `0005-android-termux-shell-fallback.patch`. | Tracked vendor fork patch. | Done in #70: indexed in `vendor/portable-pty.patches.md` with rationale, removal condition, reverse-apply check, and Android branch tests (see portable-pty decision). |
-| `crates/ghostty-vt/build.rs` | Maps `aarch64-linux-android`/`x86_64-linux-android` to Zig API 24 targets; passes `LIBGHOSTTY_VT_ANDROID_LIBC` via `--libc`. | Build-time platform support. | Keep; document build contract in #71. x86_64 mapping does not imply supported distribution. |
-| `.github/workflows/termux-aarch64.yml` | Reusable NDK/API 24/Zig cross-build producing `herdr-aarch64-linux-android` artifact; verifies bionic/linker64 and 16 KiB page flags. | CI/build support. | Keep; review/align with #68/#71 as needed. |
-| `.github/workflows/termux-release.yml` | `termux-*` tag workflow publishing `herdr` and checksum. | CI/release support. | Keep or retire in release tooling if superseded; not a runtime branch. |
+| `crates/ghostty-vt/build.rs` | Maps `aarch64-linux-android`/`x86_64-linux-android` to Zig API 24 targets; passes `LIBGHOSTTY_VT_ANDROID_LIBC` via `--libc`. | Build-time platform support. | Keep; build contract documented in the Android and Termux guide (#71). x86_64 mapping does not imply supported distribution. |
+| `.github/workflows/termux-aarch64.yml` | Reusable NDK/API 24/Zig cross-build producing `herdr-aarch64-linux-android` artifact; verifies bionic/linker64 and 16 KiB page flags. | CI/build support. | Keep; build commands documented in #71. |
+| `.github/workflows/termux-release.yml` | `termux-*` tag workflow publishing `herdr` and checksum. | CI/release support. | Keep or retire in release tooling if superseded; not a runtime branch. Documented as a manual release asset option in #71. |
 | `.github/workflows/preview.yml` and `.github/workflows/release.yml` | Add Termux build job, artifact packaging, optional `herdr-termux-aarch64` asset/manifest wiring. | CI/release support. | Keep; release CI owns generated preview/manifest output. |
 | `distribution/install.sh` | Detects Linux+`uname -o = Android` as `termux`; rejects non-aarch64; requires `termux-aarch64` manifest URL/SHA-256; default install dir `$HOME/.local/bin`. | Installer platform policy. | Keep; #71 documents install/upgrade/uninstall and aligns with update message. |
 | `scripts/changelog.py`, `scripts/release.py`, `scripts/test_changelog.py`, `scripts/test_unix_installer.py` | Optional `termux-aarch64` asset target/name, release asset validation, manifest parsing tests, and installer Termux tests. | Release/manifest/installer support. | Keep; update with release/installer changes; `termux-aarch64` remains optional in manifest schema. |
@@ -175,9 +179,13 @@ here.
    checks index metadata and reverse-application, and the patch adds Android
    shell-selection branch tests. Upstream `wezterm` main still uses only the
    passwd shell lookup.
-4. **#71 — user documentation.** Document supported environments, installation,
-   upgrade/uninstall, limitations (including disabled self-update), build
-   commands, and a Termux verification checklist, consistent with Freebuff docs.
+4. **#71 — user documentation (implemented).** Added
+   `docs/next/website/src/content/docs/android-termux.mdx` with Japanese and
+   Simplified Chinese translations, covering supported environments,
+   installation, updates, uninstallation, build commands, limitations
+   (including disabled self-update), Freebuff discovery/restore, and a Termux
+   verification checklist. Linked from the install guide, troubleshooting,
+   documentation landing page, and staged READMEs.
 
 ## Explicit non-goals
 
