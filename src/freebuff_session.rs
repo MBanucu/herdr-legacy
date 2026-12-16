@@ -1431,8 +1431,8 @@ mod tests {
         let config = temp.path().join("config");
         let cwd = cwd_for(temp.path(), "alpha");
 
-        let old_chat = "2026-12-15T04:00:00.000Z";
-        let new_chat = "2026-12-15T04:00:05.000Z";
+        let old_chat = "2026-12-15T04-00-00.000Z";
+        let new_chat = "2026-12-15T04-00-05.000Z";
         let old_log = write_log(
             &config,
             &cwd,
@@ -1636,8 +1636,8 @@ mod tests {
         let config = temp.path().join("config");
         let cwd = cwd_for(temp.path(), "alpha");
 
-        let old_chat = "2026-12-15T04:00:00.000Z";
-        let new_chat = "2026-12-15T04:00:05.000Z";
+        let old_chat = "2026-12-15T04-00-00.000Z";
+        let new_chat = "2026-12-15T04-00-05.000Z";
         write_log(
             &config,
             &cwd,
@@ -1670,7 +1670,7 @@ mod tests {
             Some(expected_chat(&cwd, &config, new_chat))
         );
 
-        let other_chat = "2026-12-15T04:01:00.000Z";
+        let other_chat = "2026-12-15T04-01-00.000Z";
         write_log(
             &config,
             &cwd,
@@ -1693,7 +1693,7 @@ mod tests {
         let temp = TestDir::new("capability-fallback");
         let config = temp.path().join("config");
         let cwd = cwd_for(temp.path(), "alpha");
-        let chat_id = "2026-12-15T04:02:00.000Z";
+        let chat_id = "2026-12-15T04-02-00.000Z";
         let log = write_log(
             &config,
             &cwd,
