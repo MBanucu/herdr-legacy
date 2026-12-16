@@ -103,6 +103,21 @@ class AgentDetectionManifestCheckTests(unittest.TestCase):
             with self.assertRaisesRegex(check.CheckError, "lower than bundled"):
                 check.validate_catalog(website, bundled_manifests, engine_version=1)
 
+    def test_rejects_published_version_higher_than_bundled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundled = root / "bundled"
+            website = root / "website"
+            bundled.mkdir()
+            website.mkdir()
+            (bundled / "codex.toml").write_text(manifest("codex", "2026.06.10.1"))
+            (website / "codex.toml").write_text(manifest("codex", "2026.06.10.2"))
+            (website / "index.toml").write_text(catalog())
+
+            bundled_manifests = check.load_manifest_dir(bundled, engine_version=1)
+            with self.assertRaisesRegex(check.CheckError, "higher than bundled"):
+                check.validate_catalog(website, bundled_manifests, engine_version=1)
+
     @patch.dict(check.STAGED_PUBLISHED_MANIFESTS, STAGED_TEST_EXCEPTION, clear=True)
     def test_allows_explicitly_staged_published_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:

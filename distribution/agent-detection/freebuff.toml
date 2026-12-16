@@ -1,15 +1,18 @@
 id = "freebuff"
-version = "2026.12.15.3"
+version = "2026.12.16.1"
 min_engine_version = 1
-updated_at = "2026-12-15T15:33:00Z"
+updated_at = "2026-12-16T14:55:00Z"
 
 # Freebuff (freebuff.com) terminal UI detection based on issue #9 and #32
 # captures.
 # Verified states:
-# - idle: rounded prompt box with live "✕ End session" chrome.
+# - idle: active-session prompt with live "✕ End session" chrome in rounded
+#   or compact layout, or new-chat idle with the placeholder prompt and
+#   "Chat: New chat" footer.
 # - working: startup session box, the lowercase "thinking..." / "working..."
-#   status line with optional timer and "■ Esc" immediately above the prompt
-#   box, or the connection-retry warning immediately above the prompt box.
+#   status line with optional timer and "■ Esc" immediately above the rounded
+#   prompt box or compact prompt line, or the connection-retry status line
+#   immediately above the prompt or startup box.
 # - blocked: ask-user dialog ("Some questions for you"), repository trust
 #   prompt, sign-in/login gate and login error screens, or session takeover
 #   prompt.
@@ -58,6 +61,10 @@ any = [
   { contains = ["Press ENTER to login..."] },
   { contains = [
       "Open this URL in your browser to login:",
+      "[ Copy link (c) ]",
+    ] },
+  { contains = [
+      "Open this URL in your browser to login:",
       "Waiting for login...",
     ] },
 ]
@@ -94,7 +101,7 @@ contains = [
 ]
 not = [
   { contains = ["✕ End session"] },
-  { regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n[ \t]*╭─+╮[ \t]*\r?$'] },
+  { regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n(?:[ \t]*╭─+╮[ \t]*\r?$|[ \t]*❯[ \t][^\r\n]*\r?$)'] },
   { contains = ["Starting your model session"] },
 ]
 
@@ -108,6 +115,10 @@ contains = [
   "Starting your model session… Your message is saved.",
   "Esc: back to draft",
 ]
+not = [
+  { contains = ["✕ End session"] },
+  { line_regex = ['^[ \t]*(?:│|❯)[ \t]*(?:▍)?[ \t]*Enter a coding task or / for commands'] },
+]
 
 [[rules]]
 id = "freebuff_working_status"
@@ -116,18 +127,21 @@ priority = 720
 region = "bottom_non_empty_lines(12)"
 visible_working = true
 # The live status line must be immediately followed by the rounded prompt-box
-# top border. This distinguishes it from old transcript text or stale timers.
-regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n[ \t]*╭─+╮[ \t]*\r?$']
+# top border or the compact prompt line. This distinguishes it from old
+# transcript text or stale timers in both full and compact layouts.
+regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n(?:[ \t]*╭─+╮[ \t]*\r?$|[ \t]*❯[ \t][^\r\n]*\r?$)']
 
 [[rules]]
 id = "freebuff_connection_retry"
 state = "working"
-priority = 715
+priority = 740
 region = "bottom_non_empty_lines(12)"
 visible_working = true
-# Connecting status is rendered immediately above the live prompt box; old
-# retry warnings in transcript or under an idle footer are not live evidence.
-regex = ["(?m)^[ \\t]*Can't reach Freebuff's servers\\. Retrying… Try another network\\.[ \\t]*\\r?\\n[ \\t]*╭─+╮[ \\t]*\\r?$"]
+# Connecting status is rendered immediately above the live prompt box or
+# startup box; old retry warnings in transcript or under an idle footer are
+# not live evidence. The current copy can also appear above the startup box,
+# so this rule outranks freebuff_startup.
+regex = ["(?m)^[ \\t]*(?:Can't reach Freebuff's servers\\. Retrying… Try another network\\.|retrying\\.\\.\\.)[ \\t]*\\r?\\n[ \\t]*(?:╭─+╮[ \\t]*\\r?$|┌─+┐[ \\t]*\\r?$|❯[ \\t])"]
 not = [{ contains = ["✕ End session"] }]
 
 [[rules]]
@@ -136,11 +150,17 @@ state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
 visible_idle = true
-all = [
-  { contains = ["✕ End session"] },
-  { line_regex = ['^[ \t]*╭─+╮[ \t]*\r?$'] },
+any = [
+  { all = [
+      { contains = ["✕ End session"] },
+      { line_regex = ['^[ \t]*(?:│|❯)[ \t]*(?:▍)?[ \t]*(?:Enter a coding task or / for commands|Add to the current task \(/ for commands)'] },
+    ] },
+  { all = [
+      { contains = ["Chat: New chat"] },
+      { line_regex = ['^[ \t]*(?:│|❯)[ \t]*(?:▍)?[ \t]*Enter a coding task or / for commands'] },
+    ] },
 ]
 not = [
-  { regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n[ \t]*╭─+╮[ \t]*\r?$'] },
+  { regex = ['(?m)^[ \t]*(?:thinking|working)\.\.\.(?:[ \t]+\d+(?:m[ \t]+\d+)?s)?[ \t]+■ Esc[ \t]*\r?\n(?:[ \t]*╭─+╮[ \t]*\r?$|[ \t]*❯[ \t][^\r\n]*\r?$)'] },
   { contains = ["Starting your model session"] },
 ]
