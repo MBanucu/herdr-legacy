@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::cli::pane::bindings as binding;
 use crate::cli::projection::{Field, Input};
 
-use super::agents::AgentSessionInfo;
+use super::agents::{AgentSessionInfo, AutoRetryInfo};
 use super::common::{AgentStatus, PaneAgentState, ReadFormat, ReadSource, SplitDirection};
 
 #[derive(
@@ -528,6 +528,8 @@ pub struct PaneInfo {
     pub tokens: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<AgentSessionInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_retry: Option<AutoRetryInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll: Option<PaneScrollInfo>,
     pub revision: u64,

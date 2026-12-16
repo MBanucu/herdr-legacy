@@ -374,8 +374,17 @@ impl App {
             | AppEvent::HookStateReported { pane_id, .. }
             | AppEvent::AgentSessionReported { pane_id, .. }
             | AppEvent::NativeFreebuffSessionResolved { pane_id, .. }
+            | AppEvent::FreebuffRetryModalDetected { pane_id, .. }
             | AppEvent::HookAuthorityCleared { pane_id, .. }
             | AppEvent::HookAgentReleased { pane_id, .. } => Some(*pane_id),
+            _ => None,
+        };
+        let freebuff_retry = match &ev {
+            AppEvent::FreebuffRetryModalDetected {
+                pane_id,
+                rule_id,
+                observed_at_unix_ms,
+            } => Some((*pane_id, rule_id.clone(), *observed_at_unix_ms)),
             _ => None,
         };
         let terminal_cwd_reported = matches!(ev, AppEvent::TerminalCwdReported { .. });
@@ -414,6 +423,9 @@ impl App {
         for update in &pane_updates {
             self.refresh_new_herdr_toast_context_for_update(update, &previous_toast);
             self.emit_pane_state_update(update);
+        }
+        if let Some((pane_id, rule_id, observed_at_unix_ms)) = freebuff_retry {
+            self.auto_retry_freebuff_released_session_modal(pane_id, &rule_id, observed_at_unix_ms);
         }
         self.sync_agent_metadata_deadline();
         if let Some((

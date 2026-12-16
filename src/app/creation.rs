@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use super::{
-    api_helpers::{pane_agent_status, tab_attention_priority},
+    api_helpers::{auto_retry_info, pane_agent_status, tab_attention_priority},
     App, Mode,
 };
 use crate::api::schema::{EventData, EventEnvelope, EventKind};
@@ -360,6 +360,7 @@ impl App {
             state_labels: presentation.state_labels,
             tokens: terminal.metadata_tokens.values(),
             agent_session: terminal_agent_session_info(terminal),
+            auto_retry: auto_retry_info(terminal),
             scroll: None,
             revision: terminal.revision,
         })

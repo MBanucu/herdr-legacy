@@ -133,6 +133,13 @@ pub enum AppEvent {
         pane_id: PaneId,
         session_ref: Option<crate::agent_resume::AgentSessionRef>,
     },
+    /// A Freebuff pane showed the released-session retry modal and the
+    /// one-shot auto-retry policy requested a synthetic Enter.
+    FreebuffRetryModalDetected {
+        pane_id: PaneId,
+        rule_id: String,
+        observed_at_unix_ms: u64,
+    },
     /// A reporter supplied the command that resumes its own session.
     AgentResumeReported {
         pane_id: PaneId,

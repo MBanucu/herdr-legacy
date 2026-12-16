@@ -45,16 +45,20 @@ pub(super) fn encode_api_keys(
     Ok(encoded_keys)
 }
 
+pub(super) fn encode_api_enter_key(runtime: &crate::terminal::TerminalRuntime) -> Vec<u8> {
+    let enter = crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+    );
+    runtime.encode_terminal_key(enter.into())
+}
+
 pub(super) fn encode_api_submission_parts(
     runtime: &crate::terminal::TerminalRuntime,
     text: &str,
 ) -> (Vec<u8>, Vec<u8>) {
     let text = encode_api_text(runtime, text);
-    let enter = crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    );
-    (text, runtime.encode_terminal_key(enter.into()))
+    (text, encode_api_enter_key(runtime))
 }
 
 pub(super) fn encode_api_submission(
@@ -104,6 +108,18 @@ pub(super) fn pane_agent_status(
         (crate::detect::AgentState::Blocked, _) => crate::api::schema::AgentStatus::Blocked,
         (crate::detect::AgentState::Unknown, _) => crate::api::schema::AgentStatus::Unknown,
     }
+}
+
+pub(super) fn auto_retry_info(
+    terminal: &crate::terminal::TerminalState,
+) -> Option<crate::api::schema::AutoRetryInfo> {
+    terminal
+        .freebuff_auto_retry()
+        .map(|record| crate::api::schema::AutoRetryInfo {
+            rule_id: record.rule_id.clone(),
+            attempts: record.attempts,
+            last_attempt_at_unix_ms: record.last_attempt_at_unix_ms,
+        })
 }
 
 pub(super) fn read_terminal_snapshot(

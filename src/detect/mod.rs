@@ -6,6 +6,8 @@
 pub mod manifest;
 pub mod manifest_update;
 
+pub const FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID: &str = "freebuff_released_session_modal";
+
 /// The detected state of a terminal pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AgentState {
@@ -27,7 +29,7 @@ pub struct ProgramStatus {
 }
 
 /// Screen-derived agent state plus confidence metadata used for source arbitration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentDetection {
     pub state: AgentState,
     /// True when the current screen is an agent-owned viewer that shows
@@ -43,6 +45,8 @@ pub struct AgentDetection {
     /// activity is the normal working authority; this remains diagnostic
     /// metadata and for non-PTY fallback paths.
     pub visible_working: bool,
+    /// Manifest rule that produced this screen classification, when any.
+    pub matched_rule_id: Option<std::sync::Arc<str>>,
 }
 
 /// Which agent we detected running in a pane.
@@ -337,6 +341,7 @@ pub fn detect_agent_with_osc(
             visible_idle: false,
             visible_blocker: false,
             visible_working: false,
+            matched_rule_id: None,
         };
     };
     manifest::detect_with_osc(

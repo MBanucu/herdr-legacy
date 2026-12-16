@@ -367,9 +367,17 @@ Freebuff 的 `idle`、`working` 和 `blocked` 状态来自 Herdr 的原生屏幕
 
 - `idle`：圆角或紧凑布局中带 `✕ End session` 的活动会话提示符，以及带占位提示符和 `Chat: New chat` 的新聊天空闲状态。
 - `working`：启动会话框；位于圆角或紧凑提示符行正上方、带 `■ Esc` 的实时小写 `thinking...`/`working...` 状态行；以及位于提示符或启动框正上方的连接重试状态。
-- `blocked`：向用户提问对话框、登录/认证入口、仓库信任确认、登录错误和会话接管提示。
+- `blocked`：向用户提问对话框、登录/认证入口、仓库信任确认、登录错误、会话接管提示、已释放会话的模型重试弹窗，以及运行中会话过期的 Error 面板。
 
-使用 Freebuff 0.2.38 的实时验证复现了空闲状态、启动和连接重试、紧凑 working 状态、登录入口、向用户提问对话框以及 Esc 回到空闲的切换。仓库信任确认、登录错误和会话接管提示有清单规则，但未在实时验证中复现；带计时器或 `working...` 的状态变体也未重新捕获。工具或计划审批、运行中会话过期、更新/重启对话框、回合内重试、后台工作以及部分措辞或布局变体尚未分类。未识别的提示符可能回退为 `idle`；回复前请检查窗格。
+使用 Freebuff 0.2.38 的实时验证复现了空闲状态、启动和连接重试、紧凑 working 状态、登录入口、向用户提问对话框以及 Esc 回到空闲的切换。仓库信任确认、登录错误和会话接管提示有清单规则，但未在实时验证中复现；带计时器或 `working...` 的状态变体也未重新捕获。后续检测工作新增并实时验证了已释放会话的重试弹窗和运行中会话过期的 Error 面板。工具或计划审批、更新/重启对话框、回合内重试、后台工作以及部分措辞或布局变体尚未分类。未识别的提示符可能回退为 `idle`；回复前请检查窗格。
+
+### 已释放会话的重试弹窗
+
+Herdr 的原生屏幕检测会将已释放会话的弹窗（`This session was released. Choose a model to start a new session.` 与 `Enter: retry  Esc: back to draft`）分类为阻塞状态。当该精确弹窗规则匹配 Freebuff 窗格时，即使窗格未聚焦，Herdr 也会自动通过窗格运行时先发送获取焦点输入，再发送 Enter，使 Freebuff 内存中排队的任务无需手动输入即可恢复。此行为始终开启，没有配置开关。对于其他 Freebuff 阻塞状态，例如接管、登录入口、登录错误、仓库信任、向用户提问，或没有重试弹窗的会话过期 Error 面板，则不会发送输入。
+
+重试对每次观察到的弹窗期间只执行一次：同一弹窗保持可见时 Herdr 只发送一次 Enter，只有窗格离开该阻塞弹窗状态后才重新准备触发，并且在重试后短暂的 `working`/`idle` 闪烁期间不会再次发送 Enter。由于该动作始终开启且立即执行，它会采用 Freebuff 的默认/免费会话模型；合成 Enter 可能与即将按 Esc 或选择其他模型的用户操作发生竞争。精确规则保护和一次性行为将此风险限制在有限范围内。
+
+要观察结果，可通过 JSON API/CLI 检查窗格或智能体：重试成功后，`pane get`、`pane list`、`agent get` 和 `agent list` 会包含可选的 `auto_retry` 对象，其中有 `rule_id`、`attempts` 和 `last_attempt_at_unix_ms`，对应的 `pane.updated` 事件也携带相同字段。弹窗仍可见时，`herdr agent explain <pane>` 会继续报告 `matched_rule: freebuff_released_session_modal`；在 Freebuff 于同一聊天中处理排队消息期间，窗格状态会变为 `working`。
 
 Herdr 能识别原生二进制、`node`/`bun` 包装的脚本、已知的 `node_modules/freebuff` 入口，以及 `npx`、`npm exec`、`bunx`、`pnpm dlx`/`exec` 和 `yarn dlx`/`exec` 启动器；如果宿主可见的包装器隐藏了进程，请设置 `HERDR_AGENT=freebuff`。
 
