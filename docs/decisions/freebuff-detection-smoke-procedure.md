@@ -63,6 +63,9 @@ global config or override.
 Run-directory placement follows the platform environment:
 
 - Use `TMPDIR` when set. On Termux this is normally `$PREFIX/tmp`.
+- Keep the run directory path short: named-session sockets are Unix domain
+  sockets, and long paths under `$PREFIX/tmp` can exceed the `sockaddr_un`
+  `sun_path` limit. Pass an explicit short `--run-dir` when needed.
 - Otherwise use `$PREFIX/tmp` when `PREFIX` is set (Termux), never `/var/tmp`
   or `/tmp` as a fallback.
 - On Unix workstations use `/var/tmp` when it exists and is writable; otherwise
@@ -391,6 +394,14 @@ load-bearing in observed matches; styling-dependent behavior remains
 unverified. OSC 7501 emissions were not observed in the baseline run; title and
 `agent_session` were not yet captured by the legacy helper, so future runs must
 record them through `pane.json` and `explain.json` as described above.
+
+### #80 manifest update run (2026-12-16)
+
+The `2026.12.16.1` bundled/published manifest update and its live revalidation
+using this procedure are recorded in
+[`freebuff-manifest-sync.md`](freebuff-manifest-sync.md). That run used Herdr
+`0.9.5`, Freebuff `0.2.38`, a short explicit run directory to stay within Unix
+socket path limits, and the same staged-override/cleanup helper.
 
 Use `python3 scripts/agent_detection_manifest_check.py` for bundled/published
 manifest validation and `python3 -m unittest scripts.test_freebuff_detection_smoke`
