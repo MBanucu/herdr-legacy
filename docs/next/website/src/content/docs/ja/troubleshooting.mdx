@@ -107,6 +107,10 @@ OS または外側のターミナルが Herdr に届く前にキーを処理し�
 
 まず `ssh <host>` で通常の OpenSSH 接続が動作することを確認してください。非対話シェル、CI、モバイルターミナルでパスフレーズ付きキーを使う場合は、リモートアタッチの前にキーを `ssh-agent` へ読み込んでください。[永続化とリモートアクセス](/ja/docs/persistence-remote/#remote-attach-over-ssh)を参照してください。
 
+## Termux と Android
+
+ネイティブ Termux では `herdr update` が意図的に無効化されており、`self-update is disabled for Android/Termux builds; update with the install script or package manager` と表示します。更新は fork インストーラーを再実行して行います。プロセスとオープンファイルの検査はベストエフォートで、外部ヘルパーがないクリップボードは機能が制限されます。詳細な制限と動作確認手順は [Android と Termux](/ja/docs/android-termux/) を参照してください。
+
 ## 診断ログを探す
 
 Herdr のログはデフォルトで `~/.config/herdr/` にあります:
