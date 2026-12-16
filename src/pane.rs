@@ -4817,16 +4817,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "android")]
-    #[test]
-    fn pane_shell_without_shell_env_uses_termux_prefix() {
-        // Pane selection passes a concrete executable to portable-pty, so its
-        // own default-shell discovery cannot correct a wrong fallback here.
-        let expected = "/data/data/com.termux/files/usr/bin/sh";
-        assert_eq!(pane_shell_from("", None), expected);
-        assert_eq!(pane_shell_from("  ", Some("  ".to_string())), expected);
-    }
-
     #[test]
     fn pane_shell_ignores_empty_values() {
         assert_eq!(

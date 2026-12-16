@@ -431,14 +431,8 @@ pub(crate) fn remote_ssh_config_paths() -> super::RemoteSshConfigPaths {
         user_config: std::env::var_os("HOME")
             .map(PathBuf::from)
             .map(|home| home.join(".ssh").join("config")),
-        system_config: Some(PathBuf::from(if cfg!(target_os = "android") {
-            "/data/data/com.termux/files/usr/etc/ssh/ssh_config"
-        } else {
-            "/etc/ssh/ssh_config"
-        })),
-        // Termux's private prefix leaves too little room for OpenSSH's %C
-        // expansion plus its atomic staging suffix in a Unix socket path.
-        multiplexing: !cfg!(target_os = "android"),
+        system_config: super::remote_ssh_config_system_path().map(PathBuf::from),
+        multiplexing: super::remote_ssh_multiplexing_enabled(),
     }
 }
 
@@ -447,7 +441,7 @@ pub(crate) fn create_remote_ssh_config_dir(control_socket_name: &str) -> std::io
 
     let mut bases = vec![std::env::temp_dir()];
     let short_tmp = PathBuf::from("/tmp");
-    if !cfg!(target_os = "android") && bases.first() != Some(&short_tmp) {
+    if super::remote_ssh_tmp_fallback_enabled() && bases.first() != Some(&short_tmp) {
         bases.push(short_tmp);
     }
 
@@ -519,12 +513,12 @@ pub(crate) fn remote_bridge_endpoint_path(readable_name: &str, short_name: &str)
     if fits_unix_socket_path(&short) {
         return short;
     }
-    if cfg!(target_os = "android") {
-        // Android has no generally writable /tmp. Keep the private temporary
-        // directory and let the socket operation report an overlong path.
-        short
-    } else {
+    if super::remote_bridge_tmp_fallback_enabled() {
         PathBuf::from("/tmp").join(short_name)
+    } else {
+        // Platforms without a usable /tmp keep the private temporary directory
+        // and let the socket operation report an overlong path.
+        short
     }
 }
 
