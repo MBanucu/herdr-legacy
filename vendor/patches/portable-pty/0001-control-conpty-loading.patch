@@ -54,10 +54,10 @@ index 0c3d6b8d..21abe3b6 100644
      "synchapi",
  ]}
 diff --git a/vendor/portable-pty/src/win/psuedocon.rs b/vendor/portable-pty/src/win/psuedocon.rs
-index 133eab52..d4f111bb 100644
+index 133eab52..21700f70 100644
 --- a/vendor/portable-pty/src/win/psuedocon.rs
 +++ b/vendor/portable-pty/src/win/psuedocon.rs
-@@ -4,17 +4,24 @@ use crate::win::procthreadattr::ProcThreadAttributeList;
+@@ -4,17 +4,24 @@
  use anyhow::{bail, ensure, Error};
  use filedescriptor::{FileDescriptor, OwnedHandle};
  use lazy_static::lazy_static;
@@ -88,7 +88,7 @@ index 133eab52..d4f111bb 100644
  use winapi::um::processthreadsapi::*;
  use winapi::um::winbase::{
      CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-@@ -30,26 +37,249 @@ pub const PSEUDOCONSOLE_WIN32_INPUT_MODE: DWORD = 0x4;
+@@ -30,33 +37,249 @@
  #[allow(dead_code)]
  pub const PSEUDOCONSOLE_PASSTHROUGH_MODE: DWORD = 0x8;
 
@@ -196,6 +196,15 @@ index 133eab52..d4f111bb 100644
 -    let kernel = ConPtyFuncs::open(Path::new("kernel32.dll")).expect(
 -        "this system does not support conpty.  Windows 10 October 2018 or newer is required",
 -    );
+-
+-    // We prefer to use a sideloaded conpty.dll and openconsole.exe host deployed
+-    // alongside the application.  We check for this after checking for kernel
+-    // support so that we don't try to proceed and do something crazy.
+-    if let Ok(sideloaded) = ConPtyFuncs::open(Path::new("conpty.dll")) {
+-        sideloaded
+-    } else {
+-        kernel
+-    }
 +    let system = load_system_conpty().unwrap_or_else(|error| {
 +        panic!(
 +            "this system does not support conpty. Windows 10 October 2018 or newer is required: {}",
@@ -345,13 +354,10 @@ index 133eab52..d4f111bb 100644
 +        }
 +        Ok(())
 +    }
-
--    kernel
++
 +    let mut files = BTreeSet::new();
 +    visit(root, root, &mut files)?;
 +    Ok(files)
  }
 
  lazy_static! {
---
-2.50.1
