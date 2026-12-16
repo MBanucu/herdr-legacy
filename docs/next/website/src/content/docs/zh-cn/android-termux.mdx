@@ -30,7 +30,7 @@ pkg install curl gawk coreutils
 
 ### 使用脚本安装
 
-当 `uname -s` 为 `Linux` 且 `uname -o` 为 `Android` 时，安装器会检测为 Termux，要求 `aarch64`，从 fork 发布清单读取 `termux-aarch64` 产物的 URL 和 SHA-256，下载并校验二进制文件，默认安装到 `$HOME/.local/bin/herdr`。运行：
+当 `uname -s` 为 `Linux` 且 `uname -o` 为 `Android` 时，安装器会检测为 Termux，要求 `aarch64`，从 fork 发布清单读取 `termux-aarch64` 产物的 URL 和 SHA-256，下载并校验二进制文件，默认安装到 `$PREFIX/bin/herdr`。运行：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
@@ -45,19 +45,19 @@ curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/i
   | sh -s -- --channel preview
 ```
 
-安装到 `$PREFIX/bin` 时请使用相同的 `HERDR_INSTALL_DIR`。安装器会校验所选清单的通道和结构，预览版校验 `assets.termux-aarch64.sha256`，稳定版校验 `sha256.termux-aarch64`，并且绝不会隐式切换通道。`HERDR_MANIFEST_URL` 仅用于覆盖传输地址。预览二进制文件通过 `herdr --version` 报告 `<base_version>-preview.<build_id>`。
+安装器会校验所选清单的通道和结构，预览版校验 `assets.termux-aarch64.sha256`，稳定版校验 `sha256.termux-aarch64`，并且绝不会隐式切换通道。`HERDR_MANIFEST_URL` 仅用于覆盖传输地址。预览二进制文件通过 `herdr --version` 报告 `<base_version>-preview.<build_id>`。
 
-如果 `$HOME/.local/bin` 不在 `PATH` 中，请加入：
-
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-也可以直接安装到已在 `PATH` 中的 Termux 前缀目录：
+在 Termux 上，默认安装目录是已在 `PATH` 中的 `$PREFIX/bin`。如需安装到其他位置，请设置 `HERDR_INSTALL_DIR`，例如：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
-  | HERDR_INSTALL_DIR="$PREFIX/bin" sh
+  | HERDR_INSTALL_DIR="$HOME/.local/bin" sh
+```
+
+如果该目录不在 `PATH` 中，请加入：
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 确认安装：
@@ -154,7 +154,7 @@ readelf -l dist/herdr | grep 'program interpreter'
 self-update is disabled for Android/Termux builds; update with the install script or package manager
 ```
 
-`herdr channel set` 也会输出同样的提示，而不会执行自更新。请使用最初安装时的同一个 `HERDR_INSTALL_DIR` 重新运行 fork 安装器，在应用外更新：
+`herdr channel set` 也会输出同样的提示，而不会执行自更新。请使用最初安装时的同一个 `HERDR_INSTALL_DIR`（如曾指定）重新运行 fork 安装器，在应用外更新：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
@@ -176,7 +176,7 @@ herdr session stop <name>   # 对每个命名会话重复执行
 从安装目录删除二进制文件，并删除 Herdr 的配置和状态目录：
 
 ```bash
-rm -f "$HOME/.local/bin/herdr"   # 或 "$PREFIX/bin/herdr"
+rm -f "$PREFIX/bin/herdr"   # 或 "$HERDR_INSTALL_DIR/herdr"
 rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/herdr"
 rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/herdr"
 ```

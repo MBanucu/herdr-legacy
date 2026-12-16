@@ -30,7 +30,7 @@ pkg install curl gawk coreutils
 
 ### スクリプトでインストール
 
-インストーラーは `uname -s` が `Linux` かつ `uname -o` が `Android` の場合に Termux と判定し、`aarch64` を必須とします。fork のリリースマニフェストから `termux-aarch64` アセットの URL と SHA-256 を読み取り、バイナリをダウンロードして検証し、デフォルトでは `$HOME/.local/bin/herdr` にインストールします。実行します:
+インストーラーは `uname -s` が `Linux` かつ `uname -o` が `Android` の場合に Termux と判定し、`aarch64` を必須とします。fork のリリースマニフェストから `termux-aarch64` アセットの URL と SHA-256 を読み取り、バイナリをダウンロードして検証し、デフォルトでは `$PREFIX/bin/herdr` にインストールします。実行します:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
@@ -45,19 +45,19 @@ curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/i
   | sh -s -- --channel preview
 ```
 
-`$PREFIX/bin` にインストールする場合は同じ `HERDR_INSTALL_DIR` を使ってください。インストーラーは選択したマニフェストのチャンネルとスキーマを検証し、プレビューでは `assets.termux-aarch64.sha256`、安定版では `sha256.termux-aarch64` を検証して、チャンネルを暗黙に切り替えません。`HERDR_MANIFEST_URL` は転送先の上書きにすぎません。プレビューバイナリは `herdr --version` で `<base_version>-preview.<build_id>` を報告します。
+インストーラーは選択したマニフェストのチャンネルとスキーマを検証し、プレビューでは `assets.termux-aarch64.sha256`、安定版では `sha256.termux-aarch64` を検証して、チャンネルを暗黙に切り替えません。`HERDR_MANIFEST_URL` は転送先の上書きにすぎません。プレビューバイナリは `herdr --version` で `<base_version>-preview.<build_id>` を報告します。
 
-`$HOME/.local/bin` が `PATH` にない場合は追加します:
-
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-または、すでに `PATH` にある Termux プレフィックスへ直接インストールします:
+Termux のデフォルトのインストール先は、すでに `PATH` に含まれる `$PREFIX/bin` です。別の場所にインストールするには `HERDR_INSTALL_DIR` を設定します。例:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
-  | HERDR_INSTALL_DIR="$PREFIX/bin" sh
+  | HERDR_INSTALL_DIR="$HOME/.local/bin" sh
+```
+
+そのディレクトリが `PATH` にない場合は追加します:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 インストールを確認します:
@@ -154,7 +154,7 @@ Android ターゲットでは、アプリ内の `herdr update` とバックグ�
 self-update is disabled for Android/Termux builds; update with the install script or package manager
 ```
 
-`herdr channel set` も同じ案内を表示し、自己アップデートを実行しません。最初に使用したのと同じ `HERDR_INSTALL_DIR` で fork インストーラーを再実行し、別経路で更新します:
+`herdr channel set` も同じ案内を表示し、自己アップデートを実行しません。最初に使用した場合と同じ `HERDR_INSTALL_DIR` で fork インストーラーを再実行し、別経路で更新します:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
@@ -176,7 +176,7 @@ herdr session stop <name>   # 名前付きセッションごとに実行
 インストールしたディレクトリからバイナリを削除し、Herdr の設定・状態ディレクトリも削除します:
 
 ```bash
-rm -f "$HOME/.local/bin/herdr"   # または "$PREFIX/bin/herdr"
+rm -f "$PREFIX/bin/herdr"   # または "$HERDR_INSTALL_DIR/herdr"
 rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/herdr"
 rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/herdr"
 ```
