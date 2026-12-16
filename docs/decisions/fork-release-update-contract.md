@@ -180,6 +180,48 @@ digests. Manual edits are rejected by validation.
   labeling may stay upstream-only or be forked separately without weakening
   manifest checks.
 
+## Manifest refresh and repair
+
+Never hand-edit `distribution/latest.json` or `distribution/preview.json`.
+Both are generated from published GitHub release metadata and validated before
+commit; manual mismatches fail the validator and CI.
+
+- Validate the checked-in manifests:
+
+  ```bash
+  python3 scripts/changelog.py validate-latest-json --manifest distribution/latest.json
+  python3 scripts/preview.py validate-manifest --manifest distribution/preview.json
+  ```
+
+- Stable refresh: a published `v*` tag runs the fork `update-fork-latest-json`
+  job, which calls
+  `python3 scripts/changelog.py sync-latest-json --version <version> --output distribution/latest.json`,
+  validates the result with `validate-latest-json`, and commits only
+  `distribution/latest.json` (and the cleared announcement file) to `master`.
+  `scripts/release.py` also validates the current manifest before accepting
+  promotion provenance. To repair a stale stable manifest, rerun the fork
+  release workflow or the same `sync-latest-json` command from a checkout with a
+  GitHub-authenticated `gh`; never fill checksums or asset URLs by hand.
+- Preview refresh: a published `preview-*` tag builds and verifies the immutable
+  release, then `preview.py manifest --sha-file preview-sha256.json` updates the
+  active build and archives earlier builds before `validate-manifest` and the
+  fork manifest commit step push `distribution/preview.json`. Re-running the
+  workflow is safe and idempotent. To repair a stale or missing preview
+  manifest, generate it from the published fork preview releases with
+  `preview.py manifest` and validate it before committing.
+- Stable manifest synchronization preserves imported upstream archive entries
+  exactly (including legacy entries without `sha256`) and validates each
+  archived entry against its own version. A generated preview entry retains
+  its own tag, URLs, and checksums when it becomes an archived build.
+- Operational prerequisites: fork repository settings have immutable releases
+  enabled (`PUT /repos/MBanucu/herdr/immutable-releases`). Existing preview
+  releases created before that setting stay non-immutable and cannot satisfy
+  stable promotion; publish a new preview tag after enabling the setting rather
+  than weakening `scripts/release.py` or workflow verification.
+- Termux self-update remains disabled; refreshing manifests or installers does
+  not change that behavior. Direct fork installers and runtime update/remote
+  provisioning read the fork-owned raw manifest URLs above.
+
 ## Upstream compatibility and maintenance costs
 
 The fork keeps upstream field names, manifest shapes, `protocol` /
