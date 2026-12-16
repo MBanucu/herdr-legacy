@@ -373,13 +373,26 @@ Live validation with Freebuff 0.2.38 reproduced the idle states, startup and con
 
 ### Released-session retry modal
 
-Herdr's native screen detection classifies the released-session modal (`This session was released. Choose a model to start a new session.` with `Enter: retry  Esc: back to draft`) as blocked. When that exact modal rule matches on a Freebuff pane, Herdr automatically sends focus-gain input followed by Enter through the pane's runtime, even when the pane is unfocused, so work queued in Freebuff memory resumes without manual input. This behavior is always on and has no configuration toggle. It does not send input for other Freebuff blocked states such as takeover, login gate, login error, repository trust, ask-user, or the session-expired Error panel without the retry modal.
+Herdr's native screen detection classifies the released-session modal (`This session was released. Choose a model to start a new session.` with `Enter: retry  Esc: back to draft`) as blocked. When that exact modal rule matches on a Freebuff pane, Herdr automatically sends focus-gain input followed by Enter through the pane's runtime, even when the pane is unfocused, so work queued in Freebuff memory resumes without manual input. This behavior is always on and has no configuration toggle. It does not send Enter for other Freebuff blocked states such as takeover, login gate, login error, repository trust, or ask-user. The mid-run session-expired Error panel is handled separately below.
 
 Retry is one-shot per observed modal episode: Herdr sends Enter once while the same modal remains visible, re-arms only after the pane leaves that blocked modal state, and does not send a second Enter during the transient `working`/`idle` flicker after a retry. Because the action is always on and immediate, it accepts Freebuff's default/free session model; synthetic Enter can race a user who is about to press Esc or choose a different model. The exact rule guard and one-shot behavior keep that risk bounded.
 
 To observe the result, inspect the pane or agent in the JSON API/CLI: `pane get`, `pane list`, `agent get`, and `agent list` include an optional `auto_retry` object with `rule_id`, `attempts`, and `last_attempt_at_unix_ms` after a successful retry, and the corresponding `pane.updated` event carries the same field. `herdr agent explain <pane>` continues to report `matched_rule: freebuff_released_session_modal` while the modal is visible, and the pane status changes to `working` while Freebuff processes the queued message in the same chat.
 
 Herdr recognizes the native binary, `node`/`bun`-wrapped scripts, known `node_modules/freebuff` entrypoints, and `npx`, `npm exec`, `bunx`, `pnpm dlx`/`exec`, and `yarn dlx`/`exec` launchers; if a host-visible wrapper hides the process, set `HERDR_AGENT=freebuff`.
+
+### Session-expired Error recovery
+
+When Herdr's native screen detection matches the mid-run session-expired Error panel (`freebuff_session_expired_error`) on a Freebuff pane, Herdr automatically submits a follow-up message through the existing Freebuff prompt path, including focus-gain handling, for both focused and unfocused panes. Recovery is always on and has no opt-in toggle. The message defaults to `continue` and is configured with:
+
+```toml
+[agents]
+freebuff_recovery_message = "continue"
+```
+
+Recovery is one-shot per observed Error episode: Herdr submits the message once while the Error panel remains selected, re-arms only after the pane leaves the Error state and later re-enters it, and does not recover other blocked states. When the released-session retry modal is also visible, the modal rule is the selected state, so Herdr runs its modal retry without also sending the recovery message. After the follow-up message is submitted, a released-session retry modal is handled by the auto-retry path above. The exact rule guard and one-shot behavior keep transient `working`/`idle`/`working` transitions bounded.
+
+To observe the result, inspect the pane or agent in the JSON API/CLI: `pane get`, `pane list`, `agent get`, and `agent list` include the optional `auto_retry` object, and the corresponding `pane.updated` event carries the same field. After Error-panel recovery, `rule_id` is `freebuff_session_expired_error`; if the released-session modal is then retried, the record updates to `freebuff_released_session_modal`. `herdr agent explain <pane>` continues to report the matched rule. Because the action is always on and immediate, it can race a user who is about to handle the Error panel manually; the one-shot guard limits that risk.
 
 ### Android and Termux
 

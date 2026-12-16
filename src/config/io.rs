@@ -6,6 +6,7 @@ use super::{model::LoadedConfig, Config, CONFIG_PATH_ENV_VAR};
 
 const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
     "advanced",
+    "agents",
     "experimental",
     "keys",
     "onboarding",
@@ -328,6 +329,14 @@ fn load_live_config_from_str(content: &str) -> Result<LoadedConfig, Vec<String>>
         &mut diagnostics,
         &mut invalid_sections,
         |section| config.session = section,
+    );
+    load_live_section(
+        table,
+        "agents",
+        "agent config",
+        &mut diagnostics,
+        &mut invalid_sections,
+        |section| config.agents = section,
     );
     load_live_section(
         table,
