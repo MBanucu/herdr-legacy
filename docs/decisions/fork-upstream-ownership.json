@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "upstream_repository": "herdrdev/herdr",
+  "fork_repository": "MBanucu/herdr",
+  "audited_against": {
+    "upstream_commit": "fc0f99a5c54e40e60270c4f91c20ebaef03bb924",
+    "fork_commit": "f6dacfb2d1717f304be5f31d8d4e4756239e7b1b",
+    "date": "2026-12-16"
+  },
+  "categories": [
+    {
+      "id": "fork-isolated",
+      "owner": "fork",
+      "upstream_disposition": "permanent-fork-only",
+      "description": "Fork-owned files and release surfaces with no upstream counterpart; keep them isolated and tested."
+    },
+    {
+      "id": "upstream-override",
+      "owner": "upstream-with-minimal-fork-override",
+      "upstream_disposition": "permanent-fork-only",
+      "description": "Upstream-owned files that carry minimal permanent fork identity or release/CI overrides; preserve upstream structure and safeguards."
+    },
+    {
+      "id": "shared-fork-feature",
+      "owner": "upstream-with-fork-feature",
+      "upstream_disposition": "fork-feature-candidate",
+      "description": "Upstream-owned runtime, build, tests, or docs carrying fork features (Android/Termux and Freebuff). Upstream only through accepted issue/discussion or maintainer approval under CONTRIBUTING.md."
+    },
+    {
+      "id": "generated",
+      "owner": "fork-generated",
+      "upstream_disposition": "generated-only",
+      "description": "Generated release manifests. Regenerate or validate with scripts; never hand-edit."
+    },
+    {
+      "id": "vendor-patched",
+      "owner": "vendor-tree-with-tracked-patches",
+      "upstream_disposition": "tracked-local-patch",
+      "description": "Vendored dependency tree and patch index with tracked local patches; keep index entries, removal conditions, and reverse-apply checks current."
+    }
+  ],
+  "groups": [
+    {
+      "id": "fork-decision-records",
+      "category": "fork-isolated",
+      "surface": "Fork decision records and ownership documents",
+      "reason": "Fork-specific policies, platform/release contracts, and this ownership/sync documentation are maintained only in the fork.",
+      "paths": [
+        "docs/decisions/android-termux-platform-contract.md",
+        "docs/decisions/fork-release-update-contract.md",
+        "docs/decisions/fork-upstream-ownership.json",
+        "docs/decisions/fork-upstream-sync.md",
+        "docs/decisions/freebuff-session-identity.md"
+      ]
+    },
+    {
+      "id": "fork-release-profile",
+      "category": "fork-isolated",
+      "surface": "Fork release identity profile and profile tests",
+      "reason": "Single source of truth for fork repository, four-asset profile, and fork-owned manifest endpoints; permanent fork release policy.",
+      "paths": [
+        "scripts/fork_release_profile.py",
+        "scripts/test_fork_release.py"
+      ]
+    },
+    {
+      "id": "fork-sync-tooling",
+      "category": "fork-isolated",
+      "surface": "Fork ownership/sync checker and tests",
+      "reason": "Validates the ownership map, generated manifests, fork endpoints, and unclassified divergence from upstream.",
+      "paths": [
+        "scripts/fork_sync_check.py",
+        "scripts/test_fork_sync_check.py"
+      ]
+    },
+    {
+      "id": "fork-termux-build-workflow",
+      "category": "fork-isolated",
+      "surface": "Reusable Termux aarch64 build workflow",
+      "reason": "Builds the fork-owned Termux/Android artifact used by fork preview and stable publishing; no standalone termux tag channel.",
+      "paths": [
+        ".github/workflows/termux-aarch64.yml"
+      ]
+    },
+    {
+      "id": "fork-release-automation-overrides",
+      "category": "upstream-override",
+      "surface": "Release, preview, distribution, and CI workflow/script overrides",
+      "reason": "Upstream workflows and release scripts carry fork repository guards, admin gates, four-asset profile, manifest generation, docs gating, and the fork sync check. Preserve upstream provenance and schema safeguards.",
+      "paths": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/distribution.yml",
+        ".github/workflows/preview.yml",
+        ".github/workflows/release.yml",
+        "justfile",
+        "scripts/changelog.py",
+        "scripts/preview.py",
+        "scripts/release-workflows.test.ts",
+        "scripts/release.py",
+        "scripts/test_changelog.py",
+        "scripts/test_preview.py",
+        "scripts/test_release.py"
+      ]
+    },
+    {
+      "id": "fork-release-endpoints-and-installers",
+      "category": "upstream-override",
+      "surface": "Fork update endpoints, installers, and installer tests",
+      "reason": "Runtime update/remote-provisioning constants, fork installers, and agent guide point at fork-owned manifests and install scripts; Termux self-update remains disabled via platform policy.",
+      "paths": [
+        "distribution/agent-guide.md",
+        "distribution/install.cmd",
+        "distribution/install.ps1",
+        "distribution/install.sh",
+        "scripts/test_unix_installer.py",
+        "src/remote/attach.rs",
+        "src/update.rs"
+      ]
+    },
+    {
+      "id": "fork-repository-config",
+      "category": "upstream-override",
+      "surface": "Git ignore allow-list for fork decisions",
+      "reason": "Tracks docs/decisions explicitly while keeping other local docs ignored.",
+      "paths": [
+        ".gitignore"
+      ]
+    },
+    {
+      "id": "generated-release-manifests",
+      "category": "generated",
+      "surface": "Stable and preview release manifests",
+      "reason": "Generated from fork release metadata. Never hand-edit; regenerate with changelog.py/preview.py and validate before commit.",
+      "paths": [
+        "distribution/latest.json",
+        "distribution/preview.json"
+      ]
+    },
+    {
+      "id": "fork-android-platform-and-build",
+      "category": "shared-fork-feature",
+      "surface": "Android/Termux platform provider, capability dispatcher, and libghostty build mapping",
+      "reason": "Fork-owned Android/Termux compile-time platform boundary and bionic build support; core consumers stay platform-neutral and Android policy stays in platform-owned files.",
+      "paths": [
+        "crates/ghostty-vt/build.rs",
+        "src/platform/android.rs",
+        "src/platform/fallback.rs",
+        "src/platform/linux.rs",
+        "src/platform/macos.rs",
+        "src/platform/mod.rs",
+        "src/platform/unix_common.rs",
+        "src/platform/windows.rs"
+      ]
+    },
+    {
+      "id": "fork-android-capability-consumers",
+      "category": "shared-fork-feature",
+      "surface": "Core consumers of platform capabilities and platform update policy",
+      "reason": "Platform-neutral consumers for shell/path/update/WSL capabilities; these files also host some Freebuff registration and wiring.",
+      "paths": [
+        "src/app/mod.rs",
+        "src/cli.rs",
+        "src/config/io.rs",
+        "src/main.rs",
+        "src/pane.rs",
+        "src/selection.rs"
+      ]
+    },
+    {
+      "id": "fork-freebuff-core",
+      "category": "shared-fork-feature",
+      "surface": "Freebuff native detection, session identity, integration, persistence, restore, and API projections",
+      "reason": "Fork feature code across shared upstream files. Keep native discovery as the single authority, preserve the reporter as thin compatibility, and keep API/wire changes additive.",
+      "paths": [
+        "distribution/agent-detection/freebuff.toml",
+        "distribution/agent-detection/index.toml",
+        "src/agent_resume.rs",
+        "src/api/schema/integrations.rs",
+        "src/app/actions.rs",
+        "src/app/api.rs",
+        "src/app/api/agents.rs",
+        "src/app/creation.rs",
+        "src/app/freebuff_identity_tests.rs",
+        "src/cli/integration.rs",
+        "src/config/model.rs",
+        "src/config/sound.rs",
+        "src/detect/manifest.rs",
+        "src/detect/manifest/tests.rs",
+        "src/detect/manifests/freebuff.toml",
+        "src/detect/mod.rs",
+        "src/events.rs",
+        "src/freebuff_session.rs",
+        "src/integration/actions.rs",
+        "src/integration/assets/freebuff/herdr-agent-state.test.ts",
+        "src/integration/assets/freebuff/herdr-agent-state.ts",
+        "src/integration/env.rs",
+        "src/integration/mod.rs",
+        "src/integration/registry.rs",
+        "src/integration/targets.rs",
+        "src/integration/tests.rs",
+        "src/integration/types.rs",
+        "src/pane/freebuff_capture.rs",
+        "src/pane/osc.rs",
+        "src/pane/terminal.rs",
+        "src/persist/restore.rs",
+        "src/persist/snapshot.rs",
+        "src/server/client_commands.rs",
+        "src/terminal/state.rs",
+        "tests/cli/sessions.rs"
+      ]
+    },
+    {
+      "id": "fork-feature-docs",
+      "category": "shared-fork-feature",
+      "surface": "Staged user documentation, translations, API schema docs, and config reference",
+      "reason": "Documents fork Android/Termux and Freebuff behavior in docs/next, including translation parity and schema/config projections. Do not edit published docs/versions or docs/preview.",
+      "paths": [
+        "docs/next/README.md",
+        "docs/next/README.zh-CN.md",
+        "docs/next/api/herdr-api.schema.json",
+        "docs/next/website/src/content/docs/agent-automation.mdx",
+        "docs/next/website/src/content/docs/agents.mdx",
+        "docs/next/website/src/content/docs/android-termux.mdx",
+        "docs/next/website/src/content/docs/cli-reference.mdx",
+        "docs/next/website/src/content/docs/index.mdx",
+        "docs/next/website/src/content/docs/install.mdx",
+        "docs/next/website/src/content/docs/integrations.mdx",
+        "docs/next/website/src/content/docs/session-state.mdx",
+        "docs/next/website/src/content/docs/troubleshooting.mdx",
+        "docs/next/website/src/content/docs/windows-beta.mdx",
+        "docs/next/website/src/content/docs/ja/agent-automation.mdx",
+        "docs/next/website/src/content/docs/ja/agents.mdx",
+        "docs/next/website/src/content/docs/ja/android-termux.mdx",
+        "docs/next/website/src/content/docs/ja/cli-reference.mdx",
+        "docs/next/website/src/content/docs/ja/index.mdx",
+        "docs/next/website/src/content/docs/ja/install.mdx",
+        "docs/next/website/src/content/docs/ja/integrations.mdx",
+        "docs/next/website/src/content/docs/ja/session-state.mdx",
+        "docs/next/website/src/content/docs/ja/troubleshooting.mdx",
+        "docs/next/website/src/content/docs/ja/windows-beta.mdx",
+        "docs/next/website/src/content/docs/zh-cn/agent-automation.mdx",
+        "docs/next/website/src/content/docs/zh-cn/agents.mdx",
+        "docs/next/website/src/content/docs/zh-cn/android-termux.mdx",
+        "docs/next/website/src/content/docs/zh-cn/cli-reference.mdx",
+        "docs/next/website/src/content/docs/zh-cn/index.mdx",
+        "docs/next/website/src/content/docs/zh-cn/install.mdx",
+        "docs/next/website/src/content/docs/zh-cn/integrations.mdx",
+        "docs/next/website/src/content/docs/zh-cn/session-state.mdx",
+        "docs/next/website/src/content/docs/zh-cn/troubleshooting.mdx",
+        "docs/next/website/src/content/docs/zh-cn/windows-beta.mdx",
+        "docs/next/website/src/data/config-reference.json"
+      ]
+    },
+    {
+      "id": "fork-shared-test-stability",
+      "category": "shared-fork-feature",
+      "surface": "Shared shell-command test stability",
+      "reason": "Fork test stabilization waiting for shell output content; upstreamable test-only fix if upstream maintainers accept it.",
+      "paths": [
+        "src/app/custom_commands.rs"
+      ]
+    },
+    {
+      "id": "vendor-portable-pty-patches",
+      "category": "vendor-patched",
+      "surface": "Vendored portable-pty tree, patch index, and local patch files",
+      "reason": "Upstream portable-pty patches plus fork patch 0005 (Termux shell fallback) and the context-refreshed 0001 patch; keep vendor/portable-pty.patches.md entries and reverse-apply verification current.",
+      "paths": [
+        "scripts/test_vendor_portable_pty.py",
+        "vendor/patches/portable-pty/0001-control-conpty-loading.patch",
+        "vendor/patches/portable-pty/0005-android-termux-shell-fallback.patch",
+        "vendor/portable-pty.patches.md",
+        "vendor/portable-pty/src/cmdbuilder.rs"
+      ]
+    }
+  ]
+}

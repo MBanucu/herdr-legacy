@@ -38,6 +38,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Fetch upstream for fork ownership check
+        run: git fetch --no-tags https://github.com/herdrdev/herdr.git master:refs/remotes/upstream/master
+
+      - name: Check fork ownership and sync boundaries
+        run: python3 scripts/fork_sync_check.py --base-ref upstream/master
+
       - name: Validate commit subjects
         if: github.event_name == 'push'
         run: python3 scripts/conventional_commits.py --range "${{ github.event.before }}..${{ github.event.after }}"
