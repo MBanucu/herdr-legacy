@@ -402,6 +402,12 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # Milliseconds between automatic agent restores; 0 starts them without spacing.
 # startup_per_agent_delay_ms = 100
 
+[agents]
+# Message automatically submitted when Freebuff stops on the mid-run
+# session-expired Error panel. Recovery is always on; this only changes the
+# follow-up message.
+# freebuff_recovery_message = "continue"
+
 [remote]
 # Whether herdr manages the ssh config used for `herdr --remote`.
 # When true (default), herdr runs remote ssh through a generated config that

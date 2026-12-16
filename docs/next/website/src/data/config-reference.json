@@ -1456,6 +1456,18 @@
       ]
     },
     {
+      "id": "agents",
+      "title": "Agents",
+      "keys": [
+        {
+          "key": "agents.freebuff_recovery_message",
+          "type": "string",
+          "default": "\"continue\"",
+          "description": "Message automatically submitted when a Freebuff pane stops on the mid-run session-expired Error panel. Recovery is always on; this changes only the follow-up message."
+        }
+      ]
+    },
+    {
       "id": "worktrees",
       "title": "Worktrees",
       "keys": [

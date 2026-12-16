@@ -562,6 +562,17 @@ Automatic restores start one agent at a time, 100 milliseconds apart by default,
 
 Only panes with a valid native session reference from Herdr's built-in Freebuff discovery or an official integration, or a resume command reported by the agent itself, can resume; other panes restore as normal shells. See [Session state and restore](/docs/session-state/) for supported Agents and persistence behavior.
 
+## Freebuff Error recovery
+
+When a Freebuff pane stops on the mid-run session-expired Error panel, Herdr automatically submits a follow-up message through the normal prompt path, including focus-gain handling, for focused and unfocused panes. Recovery is always on; the message defaults to `continue` and can be changed:
+
+```toml
+[agents]
+freebuff_recovery_message = "continue"
+```
+
+The released-session retry modal is handled separately and takes precedence when both panels are visible, so the follow-up message is not sent while the modal rule is selected. Recovery is one-shot per observed Error episode. See [Freebuff integrations](/docs/integrations/#freebuff) for detection and observation details.
+
 ## IME cursor tracking
 
 On macOS, AI Agent TUIs that hide the hardware cursor can prevent native input-method candidate windows from following the focused pane. Reveal a cursor anchor for those panes with:

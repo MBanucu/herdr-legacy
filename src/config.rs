@@ -74,6 +74,7 @@ pub(crate) fn config_diagnostic_summary_without_keybindings(
     config_diagnostic_summary(&diagnostics)
 }
 pub const DEFAULT_SCROLLBACK_LIMIT_BYTES: usize = 10_000_000;
+pub const DEFAULT_FREEBUFF_RECOVERY_MESSAGE: &str = "continue";
 pub const DEFAULT_MOUSE_SCROLL_LINES: usize = 3;
 pub const DEFAULT_MOBILE_WIDTH_THRESHOLD: u16 = 64;
 pub const DEFAULT_HEADLESS_COLS: u16 = 120;
@@ -123,7 +124,29 @@ impl Config {
             .chain(window_title_diagnostics(&self.ui.window_title))
             .chain(self.invalid_sidebar_bounds_diagnostic())
             .chain(self.invalid_headless_size_diagnostic())
+            .chain(self.invalid_freebuff_recovery_message_diagnostic())
             .collect()
+    }
+
+    pub fn freebuff_recovery_message(&self) -> &str {
+        let message = self.agents.freebuff_recovery_message.trim();
+        if message.is_empty() {
+            DEFAULT_FREEBUFF_RECOVERY_MESSAGE
+        } else {
+            message
+        }
+    }
+
+    pub(crate) fn invalid_freebuff_recovery_message_diagnostic(&self) -> Option<String> {
+        self.agents
+            .freebuff_recovery_message
+            .trim()
+            .is_empty()
+            .then(|| {
+                format!(
+                    "agents.freebuff_recovery_message must not be empty; using default {DEFAULT_FREEBUFF_RECOVERY_MESSAGE:?}"
+                )
+            })
     }
 
     pub(crate) fn headless_size(&self) -> (u16, u16) {

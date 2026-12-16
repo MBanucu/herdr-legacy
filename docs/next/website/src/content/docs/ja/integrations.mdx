@@ -373,13 +373,26 @@ Freebuff 0.2.38 でのライブ検証では、アイドル状態、起動と接�
 
 ### リリース済みセッションの再試行モーダル
 
-Herdr のネイティブな画面検出は、リリース済みセッションのモーダル（`This session was released. Choose a model to start a new session.` と `Enter: retry  Esc: back to draft`）をブロック状態として分類します。Freebuff ペインでこの正確なモーダルルールが一致すると、Herdr はペインがフォーカスされていなくても、フォーカス取得入力に続けて Enter をペインのランタイムへ自動送信し、Freebuff のメモリにキューされた作業を手動入力なしで再開します。この動作は常時有効で、設定トグルはありません。引き継ぎ、ログインゲート、ログインエラー、リポジトリの信頼確認、ユーザーへの質問、または再試行モーダルを伴わないセッション期限切れ Error パネルなど、ほかの Freebuff ブロック状態では入力しません。
+Herdr のネイティブな画面検出は、リリース済みセッションのモーダル（`This session was released. Choose a model to start a new session.` と `Enter: retry  Esc: back to draft`）をブロック状態として分類します。Freebuff ペインでこの正確なモーダルルールが一致すると、Herdr はペインがフォーカスされていなくても、フォーカス取得入力に続けて Enter をペインのランタイムへ自動送信し、Freebuff のメモリにキューされた作業を手動入力なしで再開します。この動作は常時有効で、設定トグルはありません。引き継ぎ、ログインゲート、ログインエラー、リポジトリの信頼確認、ユーザーへの質問など、ほかの Freebuff ブロック状態では Enter を送信しません。実行中のセッション期限切れ Error パネルは、下記の別の復旧処理で扱います。
 
 再試行は観測されたモーダルエピソードごとに 1 回だけです。同じモーダルが表示されている間は Enter を 1 回だけ送信し、ペインがそのブロックされたモーダル状態を離れた後に初めて再武装し、再試行後の一時的な `working`/`idle` のもやつきでは 2 回目の Enter を送りません。常時有効で即時実行されるため、Freebuff のデフォルト/無料セッションモデルを使います。合成 Enter は、Esc を押そうとしている、または別のモデルを選ぼうとしているユーザーと競合することがあります。正確なルールガードと 1 回限りの動作により、そのリスクは限定されます。
 
 結果を確認するには JSON API/CLI でペインまたはエージェントを調べます。`pane get`、`pane list`、`agent get`、`agent list` は、再試行が成功した後に `rule_id`、`attempts`、`last_attempt_at_unix_ms` を含む任意の `auto_retry` オブジェクトを返し、対応する `pane.updated` イベントも同じフィールドを運びます。モーダルが表示されている間、`herdr agent explain <pane>` は引き続き `matched_rule: freebuff_released_session_modal` を報告し、Freebuff が同じチャットでキューされたメッセージを処理している間はペインの状態が `working` に変わります。
 
 Herdr はネイティブバイナリ、`node`/`bun` でラップされたスクリプト、既知の `node_modules/freebuff` エントリポイント、および `npx`、`npm exec`、`bunx`、`pnpm dlx`/`exec`、`yarn dlx`/`exec` ランチャーを認識します。ホストから見えるラッパーがプロセスを隠す場合は `HERDR_AGENT=freebuff` を設定してください。
+
+### セッション期限切れ Error パネルの復旧
+
+Herdr のネイティブな画面検出が Freebuff ペインで実行中のセッション期限切れ Error パネル（`freebuff_session_expired_error`）に一致すると、Herdr はフォーカス中・非フォーカスの両方のペインで、フォーカス取得処理を含む既存の Freebuff プロンプト経路を通じてフォローアップメッセージを自動送信します。復旧は常時有効で、オプトイントグルはありません。メッセージはデフォルトで `continue` で、次のように設定します:
+
+```toml
+[agents]
+freebuff_recovery_message = "continue"
+```
+
+復旧は観測された Error エピソードごとに 1 回だけです。Error パネルが選択されている間に Herdr はメッセージを 1 回送信し、ペインが Error 状態を離れて再び入った後にのみ再武装し、ほかのブロック状態は復旧しません。リリース済みセッションの再試行モーダルも表示されている場合、選択された状態はモーダルルールなので、Herdr は復旧メッセージを重ねて送らずにモーダル再試行のみを送ります。フォローアップメッセージの送信後にリリース済みセッションの再試行モーダルが表示された場合は、上記の自動再試行経路で処理されます。正確なルールガードと 1 回限りの保護により、一時的な `working`/`idle`/`working` 遷移でも有限に保たれます。
+
+結果を確認するには、`pane get`、`pane list`、`agent get`、`agent list` の任意の `auto_retry` オブジェクトと、同じフィールドを運ぶ `pane.updated` イベントを調べます。Error パネルの復旧後は `rule_id` が `freebuff_session_expired_error` になり、続けてリリース済みセッションモーダルが再試行されると記録は `freebuff_released_session_modal` に更新されます。`herdr agent explain <pane>` は一致したルールを引き続き報告します。この動作は常時有効で即時実行されるため、Error パネルを手動で処理しようとしているユーザーと競合することがあります。1 回限りの保護によりそのリスクは限定されます。
 
 ### Android と Termux
 

@@ -32,6 +32,25 @@ fn append_codex_paste_boundary(runtime: &crate::terminal::TerminalRuntime, text:
     }
 }
 
+fn send_agent_focus_gain(
+    runtime: &crate::terminal::TerminalRuntime,
+    agent: crate::detect::Agent,
+) -> Result<(), String> {
+    if !matches!(
+        agent,
+        crate::detect::Agent::GithubCopilot | crate::detect::Agent::Freebuff
+    ) {
+        return Ok(());
+    }
+    // Copilot and Freebuff ignore synthetic Enter after focus loss until they
+    // receive focus gained.
+    let focus = crate::ghostty::encode_focus(crate::ghostty::FocusEvent::Gained)
+        .map_err(|err| err.to_string())?;
+    runtime
+        .try_send_bytes(Bytes::from(focus))
+        .map_err(|err| err.to_string())
+}
+
 impl App {
     pub(crate) fn auto_retry_freebuff_released_session_modal(
         &mut self,
@@ -108,20 +127,12 @@ impl App {
             );
             return;
         }
-        let attempts = self
-            .state
-            .terminals
-            .get_mut(&terminal_id)
-            .and_then(|terminal| {
-                terminal
-                    .record_freebuff_auto_retry_attempt(rule_id.to_string(), observed_at_unix_ms)
-            });
-        let Some(attempts) = attempts else {
-            tracing::warn!(
-                pane = pane_id.raw(),
-                rule = %rule_id,
-                "Freebuff auto-retry was sent but could not be recorded"
-            );
+        let Some(attempts) = self.record_freebuff_auto_recovery_attempt(
+            pane_id,
+            &terminal_id,
+            rule_id,
+            observed_at_unix_ms,
+        ) else {
             return;
         };
         tracing::info!(
@@ -131,6 +142,125 @@ impl App {
             "auto-retried Freebuff released-session modal"
         );
         self.emit_pane_updated(ws_idx, pane_id);
+    }
+
+    pub(crate) fn auto_recover_freebuff_session_expired_error(
+        &mut self,
+        pane_id: crate::layout::PaneId,
+        rule_id: &str,
+        observed_at_unix_ms: u64,
+    ) {
+        if rule_id != crate::detect::FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID {
+            return;
+        }
+        let Some((ws_idx, pane)) = self.find_pane(pane_id) else {
+            tracing::debug!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "skipping Freebuff Error recovery: pane no longer exists"
+            );
+            return;
+        };
+        let terminal_id = pane.attached_terminal_id.clone();
+        let Some(terminal) = self.state.terminals.get(&terminal_id) else {
+            return;
+        };
+        if terminal.effective_known_agent() != Some(crate::detect::Agent::Freebuff)
+            || terminal.state != crate::detect::AgentState::Blocked
+            || !terminal.has_visible_blocker()
+        {
+            tracing::debug!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "skipping Freebuff Error recovery: pane is no longer in the session-expired Error state"
+            );
+            return;
+        }
+        let Some(runtime) =
+            self.state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+        else {
+            tracing::warn!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "skipping Freebuff Error recovery: pane runtime is unavailable"
+            );
+            return;
+        };
+        if !super::super::agents::runtime_hosts_agent(runtime, crate::detect::Agent::Freebuff) {
+            tracing::warn!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "skipping Freebuff Error recovery: pane runtime no longer hosts Freebuff"
+            );
+            return;
+        }
+        if let Err(err) = send_agent_focus_gain(runtime, crate::detect::Agent::Freebuff) {
+            tracing::warn!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                err = %err,
+                "failed to send focus gain for Freebuff Error recovery"
+            );
+            return;
+        }
+        let message = self.freebuff_recovery_message.clone();
+        let (text, enter) = crate::app::api_helpers::encode_api_submission_parts(runtime, &message);
+        if let Err(err) = runtime.queue_user_input_submission(
+            Bytes::from(text),
+            Bytes::from(enter),
+            AGENT_PROMPT_SUBMIT_DELAY,
+            None,
+        ) {
+            tracing::warn!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                err = %err,
+                "failed to queue Freebuff Error recovery message"
+            );
+            return;
+        }
+        let Some(attempts) = self.record_freebuff_auto_recovery_attempt(
+            pane_id,
+            &terminal_id,
+            rule_id,
+            observed_at_unix_ms,
+        ) else {
+            return;
+        };
+        tracing::info!(
+            pane = pane_id.raw(),
+            rule = %rule_id,
+            attempts,
+            message = %message,
+            "auto-recovered Freebuff session-expired Error panel"
+        );
+        self.emit_pane_updated(ws_idx, pane_id);
+    }
+
+    fn record_freebuff_auto_recovery_attempt(
+        &mut self,
+        pane_id: crate::layout::PaneId,
+        terminal_id: &crate::terminal::TerminalId,
+        rule_id: &str,
+        observed_at_unix_ms: u64,
+    ) -> Option<u32> {
+        let attempts = self
+            .state
+            .terminals
+            .get_mut(terminal_id)
+            .and_then(|terminal| {
+                terminal
+                    .record_freebuff_auto_retry_attempt(rule_id.to_string(), observed_at_unix_ms)
+            });
+        if attempts.is_none() {
+            tracing::warn!(
+                pane = pane_id.raw(),
+                rule = %rule_id,
+                "Freebuff auto-recovery was sent but could not be recorded"
+            );
+        }
+        attempts
     }
 
     pub(super) fn handle_agent_list(&mut self, id: String) -> String {
@@ -335,21 +465,8 @@ impl App {
             .and_then(|wait| wait.submission_deadline);
         #[cfg(not(windows))]
         let submit_deadline = None;
-        if matches!(
-            expected_agent,
-            crate::detect::Agent::GithubCopilot | crate::detect::Agent::Freebuff
-        ) {
-            // Copilot and Freebuff ignore synthetic Enter after focus loss until they
-            // receive focus gained.
-            let focus = match crate::ghostty::encode_focus(crate::ghostty::FocusEvent::Gained) {
-                Ok(focus) => focus,
-                Err(err) => {
-                    return Err(encode_error(id, "agent_prompt_failed", err.to_string()));
-                }
-            };
-            if let Err(err) = runtime.try_send_bytes(Bytes::from(focus)) {
-                return Err(encode_error(id, "agent_prompt_failed", err.to_string()));
-            }
+        if let Err(err) = send_agent_focus_gain(runtime, expected_agent) {
+            return Err(encode_error(id, "agent_prompt_failed", err));
         }
         let (text, enter) =
             crate::app::api_helpers::encode_api_submission_parts(runtime, &params.text);
@@ -565,10 +682,10 @@ mod tests {
         workspace::Workspace,
     };
 
-    fn app_with_agent() -> App {
+    fn app_with_config(config: &Config) -> App {
         let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
-            &Config::default(),
+            config,
             crate::app::AppPolicy::TEST,
             None,
             api_rx,
@@ -580,6 +697,10 @@ mod tests {
         app.state.selected = 0;
         app.state.mode = Mode::Terminal;
         app
+    }
+
+    fn app_with_agent() -> App {
+        app_with_config(&Config::default())
     }
 
     fn start_deferred_agent_prompt(
@@ -1064,9 +1185,12 @@ mod tests {
         assert_eq!(agent.agent_status, AgentStatus::Idle);
     }
 
-    fn prepare_freebuff_retry_modal(
+    fn prepare_freebuff_state(
         app: &mut App,
         pane_id: crate::layout::PaneId,
+        agent: Agent,
+        state: AgentState,
+        visible_blocker: bool,
     ) -> crate::terminal::TerminalId {
         let terminal_id = app.state.workspaces[0]
             .pane_state(pane_id)
@@ -1078,13 +1202,27 @@ mod tests {
             .get_mut(&terminal_id)
             .expect("terminal exists")
             .set_detected_state_with_visible_blocker(
-                Some(Agent::Freebuff),
-                AgentState::Blocked,
-                true,
+                Some(agent),
+                state,
+                visible_blocker,
                 false,
                 false,
             );
         terminal_id
+    }
+
+    fn prepare_freebuff_retry_modal(
+        app: &mut App,
+        pane_id: crate::layout::PaneId,
+    ) -> crate::terminal::TerminalId {
+        prepare_freebuff_state(app, pane_id, Agent::Freebuff, AgentState::Blocked, true)
+    }
+
+    fn prepare_freebuff_session_expired_error(
+        app: &mut App,
+        pane_id: crate::layout::PaneId,
+    ) -> crate::terminal::TerminalId {
+        prepare_freebuff_state(app, pane_id, Agent::Freebuff, AgentState::Blocked, true)
     }
 
     #[tokio::test]
@@ -1150,6 +1288,12 @@ mod tests {
                 true,
             ),
             (
+                crate::detect::FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID,
+                Agent::Freebuff,
+                AgentState::Blocked,
+                true,
+            ),
+            (
                 crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID,
                 Agent::Pi,
                 AgentState::Blocked,
@@ -1192,6 +1336,178 @@ mod tests {
                 rule_id: rule.to_string(),
                 observed_at_unix_ms: 5678,
             });
+
+            assert!(rx.try_recv().is_err());
+            assert!(app.state.terminals[&terminal_id]
+                .freebuff_auto_retry()
+                .is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn freebuff_session_expired_error_recovery_sends_for_focused_and_unfocused_panes() {
+        for focused in [true, false] {
+            let mut app = app_with_agent();
+            app.freebuff_recovery_message = "resume from the saved draft".to_string();
+            let root_pane = app.state.workspaces[0].tabs[0].root_pane;
+            if focused {
+                app.state.workspaces[0].tabs[0].layout.focus_pane(root_pane);
+            } else {
+                app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+                app.state.ensure_test_terminals();
+            }
+            assert_eq!(
+                app.state.workspaces[0].tabs[0].layout.focused() == root_pane,
+                focused
+            );
+            let terminal_id = prepare_freebuff_session_expired_error(&mut app, root_pane);
+            let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+            app.state.insert_test_runtime(root_pane, runtime);
+
+            app.handle_internal_event(
+                crate::events::AppEvent::FreebuffSessionExpiredErrorDetected {
+                    pane_id: root_pane,
+                    rule_id: crate::detect::FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID.to_string(),
+                    observed_at_unix_ms: 2345,
+                },
+            );
+
+            assert_eq!(rx.try_recv().unwrap(), Bytes::from_static(b"\x1b[I"));
+            let text = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .expect("recovery text was sent")
+                .expect("recovery channel stayed open");
+            assert_eq!(text, Bytes::from_static(b"resume from the saved draft"));
+            let enter = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .expect("recovery enter was sent")
+                .expect("recovery channel stayed open");
+            assert_eq!(enter, Bytes::from_static(b"\r"));
+            assert!(rx.try_recv().is_err());
+
+            let terminal = &app.state.terminals[&terminal_id];
+            let record = terminal.freebuff_auto_retry().expect("recovery recorded");
+            assert_eq!(record.rule_id, "freebuff_session_expired_error");
+            assert_eq!(record.attempts, 1);
+            assert_eq!(record.last_attempt_at_unix_ms, 2345);
+
+            let pane = app.pane_info(0, root_pane).expect("pane info");
+            let auto_retry = pane.auto_retry.expect("pane auto_retry info");
+            assert_eq!(auto_retry.rule_id, "freebuff_session_expired_error");
+            assert_eq!(auto_retry.attempts, 1);
+            assert_eq!(auto_retry.last_attempt_at_unix_ms, 2345);
+            let agent = app.agent_info(0, root_pane).expect("agent info");
+            assert_eq!(agent.auto_retry, Some(auto_retry));
+            let updated = app
+                .event_hub
+                .events_after(0)
+                .into_iter()
+                .find_map(|(_, event)| match event.data {
+                    crate::api::schema::EventData::PaneUpdated { pane } => pane.auto_retry,
+                    _ => None,
+                })
+                .expect("pane.updated event includes auto_retry");
+            assert_eq!(updated.attempts, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn freebuff_session_expired_error_recovery_uses_configured_message() {
+        let config: Config = toml::from_str(
+            r#"
+[agents]
+freebuff_recovery_message = "pick up where you left off"
+"#,
+        )
+        .unwrap();
+        let mut app = app_with_config(&config);
+        let root_pane = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = prepare_freebuff_session_expired_error(&mut app, root_pane);
+        let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        app.state.insert_test_runtime(root_pane, runtime);
+
+        app.handle_internal_event(
+            crate::events::AppEvent::FreebuffSessionExpiredErrorDetected {
+                pane_id: root_pane,
+                rule_id: crate::detect::FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID.to_string(),
+                observed_at_unix_ms: 3456,
+            },
+        );
+
+        assert_eq!(rx.try_recv().unwrap(), Bytes::from_static(b"\x1b[I"));
+        let text = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .expect("configured recovery text was sent")
+            .expect("recovery channel stayed open");
+        assert_eq!(text, Bytes::from_static(b"pick up where you left off"));
+        let enter = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .expect("configured recovery enter was sent")
+            .expect("recovery channel stayed open");
+        assert_eq!(enter, Bytes::from_static(b"\r"));
+        assert_eq!(
+            app.state.terminals[&terminal_id]
+                .freebuff_auto_retry()
+                .expect("recovery recorded")
+                .rule_id,
+            "freebuff_session_expired_error"
+        );
+    }
+
+    #[tokio::test]
+    async fn freebuff_session_expired_error_recovery_requires_error_rule_and_target_state() {
+        for (event_rule, agent, state, visible_blocker) in [
+            (
+                crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID,
+                Agent::Freebuff,
+                AgentState::Blocked,
+                true,
+            ),
+            (
+                "freebuff_takeover_prompt",
+                Agent::Freebuff,
+                AgentState::Blocked,
+                true,
+            ),
+            (
+                "freebuff_login_gate",
+                Agent::Freebuff,
+                AgentState::Blocked,
+                true,
+            ),
+            (
+                crate::detect::FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID,
+                Agent::Pi,
+                AgentState::Blocked,
+                true,
+            ),
+            (
+                crate::detect::FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID,
+                Agent::Freebuff,
+                AgentState::Blocked,
+                false,
+            ),
+            (
+                crate::detect::FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID,
+                Agent::Freebuff,
+                AgentState::Idle,
+                false,
+            ),
+        ] {
+            let mut app = app_with_agent();
+            let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+            let terminal_id =
+                prepare_freebuff_state(&mut app, pane_id, agent, state, visible_blocker);
+            let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+            app.state.insert_test_runtime(pane_id, runtime);
+
+            app.handle_internal_event(
+                crate::events::AppEvent::FreebuffSessionExpiredErrorDetected {
+                    pane_id,
+                    rule_id: event_rule.to_string(),
+                    observed_at_unix_ms: 4567,
+                },
+            );
 
             assert!(rx.try_recv().is_err());
             assert!(app.state.terminals[&terminal_id]

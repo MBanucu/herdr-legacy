@@ -346,6 +346,7 @@ struct AgentDetectionPublishUpdate {
     visible_blocker: bool,
     visible_working: bool,
     freebuff_retry_modal: bool,
+    freebuff_session_expired_error: bool,
     process_exited: bool,
 }
 
@@ -377,6 +378,27 @@ async fn publish_freebuff_retry_modal_detected_event(
     }
 }
 
+async fn publish_freebuff_session_expired_error_detected_event(
+    state_events: mpsc::Sender<AppEvent>,
+    pane_id: PaneId,
+    observed_at_unix_ms: u64,
+) {
+    if let Err(err) = state_events
+        .send(AppEvent::FreebuffSessionExpiredErrorDetected {
+            pane_id,
+            rule_id: crate::detect::FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID.to_string(),
+            observed_at_unix_ms,
+        })
+        .await
+    {
+        warn!(
+            pane = pane_id.raw(),
+            %err,
+            "failed to deliver Freebuff session-expired Error observation"
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn apply_agent_detection_publish_update(
     state_events: mpsc::Sender<AppEvent>,
@@ -389,6 +411,7 @@ async fn apply_agent_detection_publish_update(
     last_visible_blocker: &mut bool,
     last_visible_working: &mut bool,
     last_freebuff_retry_modal: &mut bool,
+    last_freebuff_session_expired_error: &mut bool,
     last_visible_signal_refresh: &mut Option<std::time::Instant>,
     foreground_shell_exit_reported: &mut bool,
     freebuff_retry_policy: &mut FreebuffRetryModalPolicy,
@@ -398,6 +421,7 @@ async fn apply_agent_detection_publish_update(
     *last_visible_blocker = update.visible_blocker;
     *last_visible_working = update.visible_working;
     *last_freebuff_retry_modal = update.freebuff_retry_modal;
+    *last_freebuff_session_expired_error = update.freebuff_session_expired_error;
     *last_visible_signal_refresh = if update.visible_blocker || update.visible_working {
         Some(observed_at)
     } else {
@@ -426,7 +450,28 @@ async fn apply_agent_detection_publish_update(
             .then_some(crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID),
         update.process_exited,
     ) {
-        publish_freebuff_retry_modal_detected_event(state_events, pane_id, current_unix_ms()).await;
+        publish_freebuff_retry_modal_detected_event(
+            state_events.clone(),
+            pane_id,
+            current_unix_ms(),
+        )
+        .await;
+    }
+    if freebuff_retry_policy.observe_session_expired_error(
+        agent,
+        update.state,
+        update.visible_blocker,
+        update
+            .freebuff_session_expired_error
+            .then_some(crate::detect::FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID),
+        update.process_exited,
+    ) {
+        publish_freebuff_session_expired_error_detected_event(
+            state_events,
+            pane_id,
+            current_unix_ms(),
+        )
+        .await;
     }
 }
 
@@ -1045,6 +1090,7 @@ fn spawn_basic_detection_task(
         let mut last_visible_blocker = false;
         let mut last_visible_working = false;
         let mut last_freebuff_retry_modal = false;
+        let mut last_freebuff_session_expired_error = false;
         let mut last_visible_signal_refresh = None;
         let mut freebuff_retry_policy = FreebuffRetryModalPolicy::default();
         let mut last_process_check = std::time::Instant::now();
@@ -1095,6 +1141,7 @@ fn spawn_basic_detection_task(
                 last_visible_blocker = false;
                 last_visible_working = false;
                 last_freebuff_retry_modal = false;
+                last_freebuff_session_expired_error = false;
                 last_visible_signal_refresh = None;
                 freebuff_retry_policy.clear();
                 last_process_check = std::time::Instant::now();
@@ -1217,6 +1264,7 @@ fn spawn_basic_detection_task(
                         pending_idle.clear();
                         freebuff_retry_policy.clear();
                         last_freebuff_retry_modal = false;
+                        last_freebuff_session_expired_error = false;
                         last_codex_prompt_ready = false;
                         last_screen_scan_detection_content_seq = None;
                         // A replacement agent must not inherit OSC evidence
@@ -1348,6 +1396,7 @@ fn spawn_basic_detection_task(
                     last_visible_blocker,
                     last_visible_working,
                     last_freebuff_retry_modal,
+                    last_freebuff_session_expired_error,
                     last_visible_signal_refresh,
                     process_exited,
                     agent_changed,
@@ -1362,6 +1411,7 @@ fn spawn_basic_detection_task(
                     visible_blocker,
                     visible_working,
                     freebuff_retry_modal,
+                    freebuff_session_expired_error,
                     process_exited: publish_process_exited,
                 } => {
                     apply_agent_detection_publish_update(
@@ -1374,6 +1424,7 @@ fn spawn_basic_detection_task(
                             visible_blocker,
                             visible_working,
                             freebuff_retry_modal,
+                            freebuff_session_expired_error,
                             process_exited: publish_process_exited,
                         },
                         now,
@@ -1382,6 +1433,7 @@ fn spawn_basic_detection_task(
                         &mut last_visible_blocker,
                         &mut last_visible_working,
                         &mut last_freebuff_retry_modal,
+                        &mut last_freebuff_session_expired_error,
                         &mut last_visible_signal_refresh,
                         &mut foreground_shell_exit_reported,
                         &mut freebuff_retry_policy,
@@ -3087,6 +3139,7 @@ impl PaneRuntime {
                 let mut last_visible_blocker = false;
                 let mut last_visible_working = false;
                 let mut last_freebuff_retry_modal = false;
+                let mut last_freebuff_session_expired_error = false;
                 let mut last_visible_signal_refresh = None;
                 let mut freebuff_retry_policy = FreebuffRetryModalPolicy::default();
                 let mut last_detection_text = DetectionTextCache::default();
@@ -3147,6 +3200,7 @@ impl PaneRuntime {
                         last_visible_blocker = false;
                         last_visible_working = false;
                         last_freebuff_retry_modal = false;
+                        last_freebuff_session_expired_error = false;
                         last_visible_signal_refresh = None;
                         freebuff_retry_policy.clear();
                         last_detection_text.clear();
@@ -3304,6 +3358,7 @@ impl PaneRuntime {
                                     pending_idle.clear();
                                     freebuff_retry_policy.clear();
                                     last_freebuff_retry_modal = false;
+                                    last_freebuff_session_expired_error = false;
                                     last_codex_prompt_ready = false;
                                     last_screen_scan_detection_content_seq = None;
                                     // A replacement agent must not inherit OSC
@@ -3463,6 +3518,7 @@ impl PaneRuntime {
                             last_visible_blocker,
                             last_visible_working,
                             last_freebuff_retry_modal,
+                            last_freebuff_session_expired_error,
                             last_visible_signal_refresh,
                             process_exited,
                             agent_changed,
@@ -3477,6 +3533,7 @@ impl PaneRuntime {
                             visible_blocker,
                             visible_working,
                             freebuff_retry_modal,
+                            freebuff_session_expired_error,
                             process_exited: publish_process_exited,
                         } => {
                             apply_agent_detection_publish_update(
@@ -3489,6 +3546,7 @@ impl PaneRuntime {
                                     visible_blocker,
                                     visible_working,
                                     freebuff_retry_modal,
+                                    freebuff_session_expired_error,
                                     process_exited: publish_process_exited,
                                 },
                                 now,
@@ -3497,6 +3555,7 @@ impl PaneRuntime {
                                 &mut last_visible_blocker,
                                 &mut last_visible_working,
                                 &mut last_freebuff_retry_modal,
+                                &mut last_freebuff_session_expired_error,
                                 &mut last_visible_signal_refresh,
                                 &mut foreground_shell_exit_reported,
                                 &mut freebuff_retry_policy,

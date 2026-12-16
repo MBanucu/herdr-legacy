@@ -262,6 +262,22 @@ pub struct TerminalConfig {
     pub kitty_graphics: Option<bool>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AgentsConfig {
+    /// Message automatically submitted when a Freebuff pane stops on the
+    /// mid-run session-expired Error panel. Default: "continue".
+    pub freebuff_recovery_message: String,
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self {
+            freebuff_recovery_message: super::DEFAULT_FREEBUFF_RECOVERY_MESSAGE.into(),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct SessionConfig {
@@ -315,6 +331,7 @@ pub struct Config {
     pub theme: ThemeConfig,
     pub terminal: TerminalConfig,
     pub session: SessionConfig,
+    pub agents: AgentsConfig,
     pub server: ServerConfig,
     pub update: UpdateConfig,
     pub keys: KeysConfig,
@@ -1571,6 +1588,44 @@ tab_bar_right_separator = " · "
             TabBarRightEntryConfig::Hostname
         ));
         assert_eq!(config.ui.tab_bar_right_separator, " · ");
+    }
+
+    #[test]
+    fn freebuff_recovery_message_defaults_continue_and_parses() {
+        let default_config = Config::default();
+        assert_eq!(default_config.agents.freebuff_recovery_message, "continue");
+        assert_eq!(default_config.freebuff_recovery_message(), "continue");
+        assert!(default_config
+            .invalid_freebuff_recovery_message_diagnostic()
+            .is_none());
+
+        let config: Config = toml::from_str(
+            r#"
+[agents]
+freebuff_recovery_message = "  resume from the saved draft  "
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            config.agents.freebuff_recovery_message,
+            "  resume from the saved draft  "
+        );
+        assert_eq!(
+            config.freebuff_recovery_message(),
+            "resume from the saved draft"
+        );
+
+        let empty: Config = toml::from_str(
+            r#"
+[agents]
+freebuff_recovery_message = "   "
+"#,
+        )
+        .unwrap();
+        assert_eq!(empty.freebuff_recovery_message(), "continue");
+        assert!(empty
+            .invalid_freebuff_recovery_message_diagnostic()
+            .is_some());
     }
 
     #[test]
