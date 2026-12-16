@@ -145,6 +145,7 @@ pub struct App {
     pub(crate) pending_host_appearance_deadline: Option<Instant>,
     pane_host_appearance: Option<crate::terminal_theme::HostAppearance>,
     startup_per_agent_delay: Duration,
+    pub(crate) freebuff_recovery_message: String,
     next_agent_resume_at: Option<Instant>,
     pub(crate) session_save_deadline: Option<Instant>,
     pub(crate) session_save_thread: Option<std::thread::JoinHandle<()>>,
@@ -673,6 +674,7 @@ impl App {
             startup_per_agent_delay: Duration::from_millis(
                 config.session.startup_per_agent_delay_ms.into(),
             ),
+            freebuff_recovery_message: config.freebuff_recovery_message().to_string(),
             next_agent_resume_at: None,
             session_save_deadline: None,
             session_save_thread: None,
@@ -963,6 +965,14 @@ impl App {
                 "terminal.kitty_graphics changes require restarting Herdr; kept current setting"
                     .into(),
             );
+        }
+
+        if !invalid_section("agents") {
+            if let Some(diagnostic) = config.invalid_freebuff_recovery_message_diagnostic() {
+                diagnostics.push(format!("{diagnostic}; kept current recovery message"));
+            } else {
+                self.freebuff_recovery_message = config.freebuff_recovery_message().to_string();
+            }
         }
 
         if !invalid_section("experimental") {
@@ -1877,6 +1887,36 @@ mod tests {
         let report = app.apply_live_config(&config, &[], &["session".into()], false);
         assert!(report.diagnostics.is_empty());
         assert_eq!(app.startup_per_agent_delay, Duration::from_millis(100));
+    }
+
+    #[test]
+    fn reload_config_updates_freebuff_recovery_message() {
+        let _guard = config_env_lock().lock().unwrap();
+        let path = temp_config_path("reload-config-freebuff-recovery");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "[agents]\nfreebuff_recovery_message = \"pick up where you left off\"\n",
+        )
+        .unwrap();
+        std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
+
+        let mut app = test_app();
+        let report = app.reload_config();
+        assert_eq!(report.status, crate::config::ConfigReloadStatus::Applied);
+        assert_eq!(app.freebuff_recovery_message, "pick up where you left off");
+
+        std::fs::write(&path, "[agents]\nfreebuff_recovery_message = \"   \"\n").unwrap();
+        let report = app.reload_config();
+        assert_eq!(report.status, crate::config::ConfigReloadStatus::Partial);
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.contains("agents.freebuff_recovery_message")));
+        assert_eq!(app.freebuff_recovery_message, "pick up where you left off");
+
+        std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

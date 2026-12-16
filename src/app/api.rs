@@ -375,12 +375,21 @@ impl App {
             | AppEvent::AgentSessionReported { pane_id, .. }
             | AppEvent::NativeFreebuffSessionResolved { pane_id, .. }
             | AppEvent::FreebuffRetryModalDetected { pane_id, .. }
+            | AppEvent::FreebuffSessionExpiredErrorDetected { pane_id, .. }
             | AppEvent::HookAuthorityCleared { pane_id, .. }
             | AppEvent::HookAgentReleased { pane_id, .. } => Some(*pane_id),
             _ => None,
         };
-        let freebuff_retry = match &ev {
+        let freebuff_retry_modal = match &ev {
             AppEvent::FreebuffRetryModalDetected {
+                pane_id,
+                rule_id,
+                observed_at_unix_ms,
+            } => Some((*pane_id, rule_id.clone(), *observed_at_unix_ms)),
+            _ => None,
+        };
+        let freebuff_session_expired_error = match &ev {
+            AppEvent::FreebuffSessionExpiredErrorDetected {
                 pane_id,
                 rule_id,
                 observed_at_unix_ms,
@@ -424,8 +433,15 @@ impl App {
             self.refresh_new_herdr_toast_context_for_update(update, &previous_toast);
             self.emit_pane_state_update(update);
         }
-        if let Some((pane_id, rule_id, observed_at_unix_ms)) = freebuff_retry {
+        if let Some((pane_id, rule_id, observed_at_unix_ms)) = freebuff_retry_modal {
             self.auto_retry_freebuff_released_session_modal(pane_id, &rule_id, observed_at_unix_ms);
+        }
+        if let Some((pane_id, rule_id, observed_at_unix_ms)) = freebuff_session_expired_error {
+            self.auto_recover_freebuff_session_expired_error(
+                pane_id,
+                &rule_id,
+                observed_at_unix_ms,
+            );
         }
         self.sync_agent_metadata_deadline();
         if let Some((

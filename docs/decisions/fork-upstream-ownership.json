@@ -195,8 +195,8 @@
     {
       "id": "fork-freebuff-core",
       "category": "shared-fork-feature",
-      "surface": "Freebuff native detection, released-session auto-retry, session identity, integration, persistence, restore, and API projections",
-      "reason": "Fork feature code across shared upstream files. Keep native discovery as the single authority, preserve the reporter as thin compatibility, keep the released-session auto-retry rule-gated and one-shot, and keep API/wire changes additive.",
+      "surface": "Freebuff native detection, released-session auto-retry, session-expired Error recovery, session identity, integration, persistence, restore, and API projections",
+      "reason": "Fork feature code across shared upstream files. Keep native discovery as the single authority, preserve the reporter as thin compatibility, keep released-session auto-retry and session-expired Error recovery rule-gated and one-shot per episode, keep the [agents].freebuff_recovery_message validation/default helper in src/config.rs, and keep API/wire changes additive.",
       "paths": [
         "distribution/agent-detection/freebuff.toml",
         "distribution/agent-detection/index.toml",
@@ -217,6 +217,7 @@
         "src/app/freebuff_identity_tests.rs",
         "src/cli/integration.rs",
         "src/client/shell/tests/mod.rs",
+        "src/config.rs",
         "src/config/model.rs",
         "src/config/sound.rs",
         "src/detect/manifest.rs",

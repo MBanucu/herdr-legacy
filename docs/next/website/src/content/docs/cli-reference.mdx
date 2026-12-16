@@ -302,7 +302,7 @@ herdr pane release-agent <pane_id> \
 
 Arguments after `--` are the command Herdr runs to resume this session after a server restart. The first argument must be a plain command name on `PATH`, and no argument may contain an apostrophe.
 
-`pane get`, `pane list`, `agent get`, and `agent list` include a read-only `agent_session` object when Herdr has a stored native session reference from its built-in Freebuff discovery or an official Herdr integration. If no native session reference is stored, the field is omitted. After an automatic Freebuff released-session modal retry, those commands also include an optional `auto_retry` object with the matched `rule_id`, `attempts`, and `last_attempt_at_unix_ms`.
+`pane get`, `pane list`, `agent get`, and `agent list` include a read-only `agent_session` object when Herdr has a stored native session reference from its built-in Freebuff discovery or an official Herdr integration. If no native session reference is stored, the field is omitted. After an automatic Freebuff released-session modal retry or session-expired Error recovery, those commands also include an optional `auto_retry` object with the matched `rule_id` (`freebuff_released_session_modal` or `freebuff_session_expired_error`), `attempts`, and `last_attempt_at_unix_ms`.
 
 Those commands include `foreground_cwd` when Herdr can resolve the cwd of the foreground process controlling the pane. The `cwd` field remains the pane/workspace cwd used for labels and follow-cwd behavior.
 

@@ -7,6 +7,7 @@ pub mod manifest;
 pub mod manifest_update;
 
 pub const FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID: &str = "freebuff_released_session_modal";
+pub const FREEBUFF_SESSION_EXPIRED_ERROR_RULE_ID: &str = "freebuff_session_expired_error";
 
 /// The detected state of a terminal pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
