@@ -52,6 +52,7 @@
         "docs/decisions/fork-upstream-ownership.json",
         "docs/decisions/fork-upstream-sync.md",
         "docs/decisions/freebuff-detection-evidence.md",
+        "docs/decisions/freebuff-detection-smoke-procedure.md",
         "docs/decisions/freebuff-session-identity.md"
       ]
     },
@@ -73,6 +74,16 @@
       "paths": [
         "scripts/fork_sync_check.py",
         "scripts/test_fork_sync_check.py"
+      ]
+    },
+    {
+      "id": "fork-freebuff-detection-smoke-tooling",
+      "category": "fork-isolated",
+      "surface": "Freebuff manifest hot-reload smoke helper and tests",
+      "reason": "Repeats the fork's live Freebuff manifest compatibility workflow with isolated Herdr config/state, a pre-existing-override guard, evidence capture, and exact cleanup; no upstream runtime counterpart.",
+      "paths": [
+        "scripts/freebuff_detection_smoke.py",
+        "scripts/test_freebuff_detection_smoke.py"
       ]
     },
     {
