@@ -57,16 +57,19 @@ herdr --version
 
 ### Install a release asset manually
 
-Download `herdr-termux-aarch64` from a fork release (the manifest at `distribution/latest.json` lists its URL and SHA-256), or `herdr` together with `herdr.sha256` from a `termux-*` tag release. Verify the SHA-256 before running the binary:
+Fork releases publish `herdr-termux-aarch64` in both channels; there is no separate `termux-*` tag release. Download the stable asset from the `v*` release listed in `distribution/latest.json`, or a preview asset from a selected `preview-*` release listed in `distribution/preview.json`. Verify the SHA-256 from the matching manifest before running the binary:
 
 ```bash
 release_url=https://github.com/MBanucu/herdr/releases/download/<release-tag>/herdr-termux-aarch64
-curl -fsSL -o "$PREFIX/bin/herdr" "$release_url"
-chmod +x "$PREFIX/bin/herdr"
+asset="${TMPDIR:-$PREFIX/tmp}/herdr-termux-aarch64"
+curl -fsSL -o "$asset" "$release_url"
+sha256sum "$asset"
+chmod +x "$asset"
+mv "$asset" "$PREFIX/bin/herdr"
 herdr --version
 ```
 
-For a preview or stable release, compare `sha256sum` of the downloaded file with the manifest's `sha256.termux-aarch64` value before installing it. For a `termux-*` tag release, run `sha256sum -c herdr.sha256` in the directory containing `herdr`.
+Stable manifests store the URL at `assets.termux-aarch64` and the digest at `sha256.termux-aarch64`. Preview manifests store them at `assets.termux-aarch64.url` and `assets.termux-aarch64.sha256` for a selected `preview-*` release. The installer resolves only the stable manifest; to try a preview on Termux, download and verify the preview asset manually, then replace the installed binary. To return to stable, rerun the installer or replace the binary with the verified stable asset. Changing the channel with `herdr channel set` does not install or switch a Termux binary.
 
 ## Build from source
 
@@ -146,6 +149,8 @@ self-update is disabled for Android/Termux builds; update with the install scrip
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
+To move between stable and preview on Termux, replace the binary with the verified asset from the selected `v*` or `preview-*` release using the manual steps above, then restart the session; the installer always resolves the stable channel and does not silently switch channels.
+
 The installer replaces the `herdr` binary. Restart the running session to use the new binary: stop it with `herdr server stop` (or `herdr session stop <name>` for a named session), then start `herdr` again. Stopping a server ends its pane processes; the saved layout and eligible agent sessions restore on the next start.
 
 ### Uninstall
@@ -181,7 +186,7 @@ If you installed optional agent integrations, remove them with `herdr integratio
 | SSH and remote bridge | Uses `/data/data/com.termux/files/usr/etc/ssh/ssh_config`. SSH multiplexing is disabled because the Termux prefix leaves too little room for OpenSSH control-socket names. `/tmp` is never used as a fallback; an overlong remote bridge path reports an error. |
 | PTY and terminal | Supported through the shared Unix PTY backend and vendored libghostty terminal. |
 
-Freebuff session discovery remains built into Herdr and needs no integration. On Termux, open-file inspection is best-effort, so when open-descriptor evidence is empty or unreadable, Herdr continues with a foreground-PID scan of only the project's own Freebuff logs. Freebuff panes restore with `freebuff --continue <id>` when an active chat can be proven; otherwise the pane restores as a normal shell.
+Freebuff session discovery remains built into Herdr and needs no integration; see [Integrations](/docs/integrations/#freebuff). On Termux, open-file inspection is best-effort, so when open-descriptor evidence is empty or unreadable, Herdr continues with a foreground-PID scan of only the project's own Freebuff logs. Freebuff panes restore with `freebuff --continue <id>` when an active chat can be proven; otherwise the pane restores as a normal shell.
 
 ## Verification checklist
 
