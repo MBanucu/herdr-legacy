@@ -47,6 +47,7 @@
       "reason": "Fork-specific policies, platform/release contracts, and this ownership/sync documentation are maintained only in the fork.",
       "paths": [
         "docs/decisions/android-termux-platform-contract.md",
+        "docs/decisions/fork-release-policy.md",
         "docs/decisions/fork-release-update-contract.md",
         "docs/decisions/fork-upstream-ownership.json",
         "docs/decisions/fork-upstream-sync.md",

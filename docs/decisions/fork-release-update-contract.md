@@ -88,9 +88,9 @@ under a stable version.
 Archived `releases` entries in `latest.json` may preserve imported upstream
 stable history with their original upstream URLs, or fork stable releases with
 fork URLs. A single release entry must not mix origins, and no archived entry
-may contain a preview URL. The current `0.9.5` entry, which mixes upstream
-stable URLs with a fork preview Termux URL in both the root and
-`releases.0.9.5`, violates this contract and must be repaired in #74.
+may contain a preview URL. The prior mixed `0.9.5` entry (upstream stable URLs
+with a fork preview Termux URL in the root and `releases.0.9.5`) was repaired
+in #74; the current baseline is an unmodified imported upstream `0.9.5` entry.
 
 ### Update behavior
 
@@ -227,6 +227,9 @@ commit; manual mismatches fail the validator and CI.
 See [Fork ownership and upstream sync guide](fork-upstream-sync.md) and
 [`fork-upstream-ownership.json`](fork-upstream-ownership.json) for the current
 file ownership map, sync workflow, conflict hotspots, and validation checks.
+See [Fork release, update, and maintainer release policy](fork-release-policy.md)
+for the maintainer release checklist, user-facing channel/update guidance,
+legacy manifest repair, and incident rollback/recovery procedures.
 
 The fork keeps upstream field names, manifest shapes, `protocol` /
 `endpoint_generation` semantics, updater parsing, release-only file rules, and
