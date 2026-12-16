@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::detect::{Agent, AgentDetection, AgentState};
+use crate::detect::{
+    Agent, AgentDetection, AgentState, FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID,
+};
 
 pub(super) const AGENT_PENDING_IDLE_RECHECK: std::time::Duration =
     std::time::Duration::from_millis(100);
@@ -18,6 +20,42 @@ pub(super) struct DetectionPublishState {
     pub(super) visible_idle: bool,
     pub(super) visible_blocker: bool,
     pub(super) visible_working: bool,
+    pub(super) freebuff_retry_modal: bool,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct FreebuffRetryModalPolicy {
+    triggered: bool,
+}
+
+impl FreebuffRetryModalPolicy {
+    pub(super) fn clear(&mut self) {
+        self.triggered = false;
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        agent: Option<Agent>,
+        state: AgentState,
+        visible_blocker: bool,
+        matched_rule_id: Option<&str>,
+        process_exited: bool,
+    ) -> bool {
+        let is_retry_modal = agent == Some(Agent::Freebuff)
+            && !process_exited
+            && state == AgentState::Blocked
+            && visible_blocker
+            && matched_rule_id == Some(FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID);
+        if !is_retry_modal {
+            self.triggered = false;
+            return false;
+        }
+        if self.triggered {
+            return false;
+        }
+        self.triggered = true;
+        true
+    }
 }
 
 #[derive(Debug, Default)]
@@ -192,6 +230,7 @@ pub(super) fn should_publish_detection_update(
         || next.visible_idle != previous.visible_idle
         || next.visible_blocker != previous.visible_blocker
         || next.visible_working != previous.visible_working
+        || next.freebuff_retry_modal != previous.freebuff_retry_modal
         || agent_changed
         || process_exited
         || (stable_visible_signal_refresh_due && next.visible_blocker && previous.visible_blocker)
@@ -262,16 +301,18 @@ pub(super) enum DetectionPublishDecision {
         visible_idle: bool,
         visible_blocker: bool,
         visible_working: bool,
+        freebuff_retry_modal: bool,
         process_exited: bool,
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct ScreenDetectionPublishInput {
     pub(super) current_state: AgentState,
     pub(super) last_visible_idle: bool,
     pub(super) last_visible_blocker: bool,
     pub(super) last_visible_working: bool,
+    pub(super) last_freebuff_retry_modal: bool,
     pub(super) last_visible_signal_refresh: Option<std::time::Instant>,
     pub(super) screen_detection: AgentDetection,
     pub(super) process_exited: bool,
@@ -284,22 +325,26 @@ pub(super) fn decide_screen_detection_publish(
     pending_idle: &mut PendingIdleConfirmation,
 ) -> DetectionPublishDecision {
     let detection = input.screen_detection;
-    let new_state = crate::terminal::state::stabilize_agent_detection(detection);
+    let new_state = crate::terminal::state::stabilize_agent_detection(&detection);
     let visible_idle = detection.visible_idle && new_state == AgentState::Idle;
     let visible_blocker = detection.visible_blocker && new_state == AgentState::Blocked;
     let visible_working = detection.visible_working && new_state == AgentState::Working;
+    let freebuff_retry_modal =
+        detection.matched_rule_id.as_deref() == Some(FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID);
 
     let previous_publish = DetectionPublishState {
         state: input.current_state,
         visible_idle: input.last_visible_idle,
         visible_blocker: input.last_visible_blocker,
         visible_working: input.last_visible_working,
+        freebuff_retry_modal: input.last_freebuff_retry_modal,
     };
     let next_publish = DetectionPublishState {
         state: new_state,
         visible_idle,
         visible_blocker,
         visible_working,
+        freebuff_retry_modal,
     };
     let stable_refresh_due = stable_visible_signal_refresh_due(
         previous_publish,
@@ -325,6 +370,7 @@ pub(super) fn decide_screen_detection_publish(
             visible_idle,
             visible_blocker,
             visible_working,
+            freebuff_retry_modal,
             process_exited: input.process_exited,
         },
     }
@@ -353,6 +399,7 @@ pub(super) fn detection_update_for_publish_with_osc(
             visible_idle: true,
             visible_blocker: false,
             visible_working: false,
+            matched_rule_id: None,
         });
     }
 
@@ -454,6 +501,7 @@ mod tests {
             visible_idle: false,
             visible_blocker: false,
             visible_working: false,
+            freebuff_retry_modal: false,
         }
     }
 
@@ -462,8 +510,9 @@ mod tests {
             state,
             skip_state_update: false,
             visible_idle: state == AgentState::Idle,
-            visible_blocker: false,
+            visible_blocker: state == AgentState::Blocked,
             visible_working: state == AgentState::Working,
+            matched_rule_id: None,
         }
     }
 
@@ -477,6 +526,7 @@ mod tests {
             last_visible_idle: false,
             last_visible_blocker: false,
             last_visible_working: false,
+            last_freebuff_retry_modal: false,
             last_visible_signal_refresh: None,
             screen_detection,
             process_exited: false,
@@ -657,6 +707,7 @@ mod tests {
                 visible_idle: false,
                 visible_blocker: false,
                 visible_working: true,
+                freebuff_retry_modal: false,
                 process_exited: false,
             }
         );
@@ -677,6 +728,7 @@ mod tests {
                 visible_idle: true,
                 visible_blocker: false,
                 visible_working: false,
+                freebuff_retry_modal: false,
                 process_exited: false,
             }
         );
@@ -703,5 +755,189 @@ mod tests {
         mark_detection_content_changed(&seq);
 
         assert_eq!(seq.load(Ordering::Relaxed), 1);
+    }
+
+    fn observe_modal_episode(
+        policy: &mut FreebuffRetryModalPolicy,
+        rule_id: Option<&str>,
+        state: AgentState,
+        visible_blocker: bool,
+    ) -> bool {
+        policy.observe(
+            Some(Agent::Freebuff),
+            state,
+            visible_blocker,
+            rule_id,
+            false,
+        )
+    }
+
+    #[test]
+    fn freebuff_retry_policy_triggers_once_per_modal_episode_and_rearms_after_leaving() {
+        let mut policy = FreebuffRetryModalPolicy::default();
+        let rule = Some(FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID);
+
+        assert!(observe_modal_episode(
+            &mut policy,
+            rule,
+            AgentState::Blocked,
+            true
+        ));
+        assert!(!observe_modal_episode(
+            &mut policy,
+            rule,
+            AgentState::Blocked,
+            true
+        ));
+        assert!(!observe_modal_episode(
+            &mut policy,
+            rule,
+            AgentState::Blocked,
+            true
+        ));
+
+        assert!(!observe_modal_episode(
+            &mut policy,
+            Some("prompt_idle"),
+            AgentState::Idle,
+            false
+        ));
+        assert!(observe_modal_episode(
+            &mut policy,
+            rule,
+            AgentState::Blocked,
+            true
+        ));
+        assert!(!observe_modal_episode(
+            &mut policy,
+            rule,
+            AgentState::Blocked,
+            true
+        ));
+    }
+
+    #[test]
+    fn freebuff_retry_policy_ignores_other_blocked_states_and_transient_working_idle_working() {
+        let mut policy = FreebuffRetryModalPolicy::default();
+        for rule in [
+            "freebuff_takeover_prompt",
+            "freebuff_login_gate",
+            "freebuff_login_error",
+            "freebuff_trust_prompt",
+            "ask_user_blocked",
+            "freebuff_session_expired_error",
+            "prompt_idle",
+        ] {
+            assert!(!observe_modal_episode(
+                &mut policy,
+                Some(rule),
+                AgentState::Blocked,
+                true
+            ));
+        }
+        assert!(!observe_modal_episode(
+            &mut policy,
+            Some(FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID),
+            AgentState::Blocked,
+            false
+        ));
+        assert!(!observe_modal_episode(
+            &mut policy,
+            Some(FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID),
+            AgentState::Working,
+            false
+        ));
+
+        let rule = Some(FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID);
+        assert!(observe_modal_episode(
+            &mut policy,
+            rule,
+            AgentState::Blocked,
+            true
+        ));
+        assert!(!observe_modal_episode(
+            &mut policy,
+            Some("freebuff_working_status"),
+            AgentState::Working,
+            true
+        ));
+        assert!(!observe_modal_episode(
+            &mut policy,
+            Some("prompt_idle"),
+            AgentState::Idle,
+            false
+        ));
+        assert!(!observe_modal_episode(
+            &mut policy,
+            Some("freebuff_working_status"),
+            AgentState::Working,
+            true
+        ));
+        assert!(!observe_modal_episode(
+            &mut policy,
+            Some("freebuff_working_status"),
+            AgentState::Working,
+            true
+        ));
+    }
+
+    #[test]
+    fn freebuff_retry_policy_requires_freebuff_and_resets_on_clear() {
+        let mut policy = FreebuffRetryModalPolicy::default();
+        let rule = Some(FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID);
+
+        assert!(!policy.observe(Some(Agent::Codex), AgentState::Blocked, true, rule, false));
+        assert!(!policy.observe(Some(Agent::Freebuff), AgentState::Blocked, true, rule, true));
+        assert!(observe_modal_episode(
+            &mut policy,
+            rule,
+            AgentState::Blocked,
+            true
+        ));
+        policy.clear();
+        assert!(observe_modal_episode(
+            &mut policy,
+            rule,
+            AgentState::Blocked,
+            true
+        ));
+    }
+
+    #[test]
+    fn screen_publish_marks_freebuff_retry_modal_rule() {
+        let now = std::time::Instant::now();
+        let mut pending_idle = PendingIdleConfirmation::default();
+        let mut detection = screen_detection(AgentState::Blocked);
+        detection.matched_rule_id = Some(std::sync::Arc::from(
+            FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID,
+        ));
+
+        let decision = decide_screen_detection_publish(
+            screen_publish_input(AgentState::Idle, detection, now),
+            &mut pending_idle,
+        );
+        assert!(matches!(
+            decision,
+            DetectionPublishDecision::Publish {
+                state: AgentState::Blocked,
+                visible_blocker: true,
+                freebuff_retry_modal: true,
+                ..
+            }
+        ));
+
+        let mut detection = screen_detection(AgentState::Blocked);
+        detection.matched_rule_id = Some(std::sync::Arc::from("freebuff_takeover_prompt"));
+        let decision = decide_screen_detection_publish(
+            screen_publish_input(AgentState::Blocked, detection, now),
+            &mut pending_idle,
+        );
+        assert!(matches!(
+            decision,
+            DetectionPublishDecision::Publish {
+                freebuff_retry_modal: false,
+                ..
+            }
+        ));
     }
 }

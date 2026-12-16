@@ -1154,6 +1154,7 @@ mod tests {
             state_labels: HashMap::new(),
             tokens: HashMap::new(),
             agent_session: None,
+            auto_retry: None,
             scroll: None,
             revision: 0,
         }
