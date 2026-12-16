@@ -224,6 +224,10 @@ commit; manual mismatches fail the validator and CI.
 
 ## Upstream compatibility and maintenance costs
 
+See [Fork ownership and upstream sync guide](fork-upstream-sync.md) and
+[`fork-upstream-ownership.json`](fork-upstream-ownership.json) for the current
+file ownership map, sync workflow, conflict hotspots, and validation checks.
+
 The fork keeps upstream field names, manifest shapes, `protocol` /
 `endpoint_generation` semantics, updater parsing, release-only file rules, and
 preview-to-stable promotion provenance. Its intentional differences are the
