@@ -4,15 +4,14 @@ name: Termux aarch64
 # Linux runner. The Android NDK supplies bionic for both Zig's libghostty-vt
 # build and rustc's link step, so no rooted device is involved.
 #
-# Branch and manual runs upload the binary as a workflow artifact. Pushing a
-# `termux-*` tag runs termux-release.yml, which calls this workflow and
-# publishes the binary and checksum as release assets.
+# Reusable fork-owned builder only: manual runs upload the binary as a workflow
+# artifact, and preview.yml/release.yml call it for channel releases. There is
+# no standalone Termux tag publishing channel; see
+# docs/decisions/fork-release-update-contract.md.
 
 on:
   workflow_call:
   workflow_dispatch:
-  push:
-    branches: [aarch64]
 
 permissions:
   contents: read
