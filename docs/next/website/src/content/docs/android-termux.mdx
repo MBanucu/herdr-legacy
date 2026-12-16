@@ -36,6 +36,17 @@ The installer detects Termux when `uname -s` is `Linux` and `uname -o` is `Andro
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
+The installer defaults to the stable channel. To install the preview channel explicitly on Termux, set `HERDR_CHANNEL=preview` or pass `--channel preview`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
+  | HERDR_CHANNEL=preview sh
+curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
+  | sh -s -- --channel preview
+```
+
+Use the same `HERDR_INSTALL_DIR` when installing to `$PREFIX/bin`. The installer validates the selected manifest's channel and schema, verifies `assets.termux-aarch64.sha256` for previews or `sha256.termux-aarch64` for stable, and never switches channels implicitly. `HERDR_MANIFEST_URL` is only a transport override. Preview binaries report `<base_version>-preview.<build_id>` from `herdr --version`.
+
 If `$HOME/.local/bin` is not on your `PATH`, add it:
 
 ```bash
@@ -69,7 +80,7 @@ mv "$asset" "$PREFIX/bin/herdr"
 herdr --version
 ```
 
-Stable manifests store the URL at `assets.termux-aarch64` and the digest at `sha256.termux-aarch64`. Preview manifests store them at `assets.termux-aarch64.url` and `assets.termux-aarch64.sha256` for a selected `preview-*` release. The installer resolves only the stable manifest; to try a preview on Termux, download and verify the preview asset manually, then replace the installed binary. To return to stable, rerun the installer or replace the binary with the verified stable asset. Changing the channel with `herdr channel set` does not install or switch a Termux binary.
+Stable manifests store the URL at `assets.termux-aarch64` and the digest at `sha256.termux-aarch64`. Preview manifests store them at `assets.termux-aarch64.url` and `assets.termux-aarch64.sha256` for a selected `preview-*` release. The installer selects stable by default and resolves preview only when explicitly requested with `HERDR_CHANNEL=preview` or `--channel preview`; manual asset replacement remains a fallback. Changing the channel with `herdr channel set` does not install or switch a Termux binary.
 
 ## Build from source
 
@@ -149,7 +160,7 @@ self-update is disabled for Android/Termux builds; update with the install scrip
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
-To move between stable and preview on Termux, replace the binary with the verified asset from the selected `v*` or `preview-*` release using the manual steps above, then restart the session; the installer always resolves the stable channel and does not silently switch channels.
+To move between stable and preview on Termux, rerun the installer with the desired channel (`HERDR_CHANNEL=preview` or `--channel preview` for preview, or the default stable channel), or replace the binary with the verified asset from the manual steps above, then restart the session. The installer never switches channels implicitly.
 
 The installer replaces the `herdr` binary. Restart the running session to use the new binary: stop it with `herdr server stop` (or `herdr session stop <name>` for a named session), then start `herdr` again. Stopping a server ends its pane processes; the saved layout and eligible agent sessions restore on the next start.
 
