@@ -19,11 +19,11 @@ If endpoint security blocks that fileless PowerShell command, open Command Promp
 curl.exe -fsSLo install.cmd https://herdr.dev/install.cmd && install.cmd && del install.cmd
 ```
 
-Windows builds are available through both stable and preview update channels. New installs use stable by default, and stable is recommended for normal use. Existing preview installs stay on preview until you run `herdr channel set stable`. If an older preview build rejects that command, run `herdr update` once on preview and retry. Preview provides newer, less-tested fixes from `master` and may regress; opt in with `herdr channel set preview` only when you want that tradeoff.
+Windows builds are available through both stable and preview update channels. New installs use stable by default, and stable is recommended for normal use. Preview installs are explicit at install time with `-Channel preview` or `HERDR_CHANNEL=preview`, and preview builds default to the preview update channel on every platform, so existing preview installs stay on preview until you run `herdr channel set stable`. If an older preview build rejects that command, run `herdr update` once on preview and retry. Preview provides newer, less-tested fixes from `master` and may regress; opt in only when you want that tradeoff.
 
 The installer stores releases under `%USERPROFILE%\.herdr\packages\standalone\releases`, puts the active versioned release directory on PATH, keeps `%LOCALAPPDATA%\Programs\Herdr\bin` as a stable compatibility alias, and retains a small number of older releases so running processes do not block updates.
 
-For internal testing, `HERDR_MANIFEST_URL` can point the installer at a custom manifest instead of Herdr's stable or preview manifest. Set `HERDR_CHANNEL=preview` with a custom preview manifest.
+For internal testing, `HERDR_MANIFEST_URL` can point the installer at a custom manifest instead of Herdr's stable or preview manifest. It is only a transport override and does not change the selected channel. Set `-Channel preview` or `HERDR_CHANNEL=preview` together with a custom preview manifest. The installer validates the manifest channel and schema and never switches channels implicitly.
 
 ## Supported on Windows
 
