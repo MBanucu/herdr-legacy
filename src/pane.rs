@@ -39,8 +39,9 @@ use self::agent_detection::{
     codex_prompt_ready, decide_detection_screen_read, decide_screen_detection_publish,
     detection_update_for_publish_with_osc, mark_detection_content_changed,
     observe_detection_content_change, DetectionPublishDecision, DetectionScreenReadDecision,
-    DetectionScreenReadInput, DetectionTextCache, PendingIdleConfirmation,
-    ScreenDetectionPublishInput, AGENT_PENDING_IDLE_RECHECK, AGENT_STARTUP_GRACE_WINDOW,
+    DetectionScreenReadInput, DetectionTextCache, FreebuffRetryModalPolicy,
+    PendingIdleConfirmation, ScreenDetectionPublishInput, AGENT_PENDING_IDLE_RECHECK,
+    AGENT_STARTUP_GRACE_WINDOW,
 };
 use self::background_agent::{AgentJobStatus, AgentJobTracker};
 use self::freebuff_capture::{refresh_native_freebuff_session, NativeFreebuffCapture};
@@ -344,9 +345,39 @@ struct AgentDetectionPublishUpdate {
     visible_idle: bool,
     visible_blocker: bool,
     visible_working: bool,
+    freebuff_retry_modal: bool,
     process_exited: bool,
 }
 
+fn current_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
+}
+
+async fn publish_freebuff_retry_modal_detected_event(
+    state_events: mpsc::Sender<AppEvent>,
+    pane_id: PaneId,
+    observed_at_unix_ms: u64,
+) {
+    if let Err(err) = state_events
+        .send(AppEvent::FreebuffRetryModalDetected {
+            pane_id,
+            rule_id: crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID.to_string(),
+            observed_at_unix_ms,
+        })
+        .await
+    {
+        warn!(
+            pane = pane_id.raw(),
+            %err,
+            "failed to deliver Freebuff retry modal observation"
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn apply_agent_detection_publish_update(
     state_events: mpsc::Sender<AppEvent>,
     pane_id: PaneId,
@@ -357,13 +388,16 @@ async fn apply_agent_detection_publish_update(
     last_visible_idle: &mut bool,
     last_visible_blocker: &mut bool,
     last_visible_working: &mut bool,
+    last_freebuff_retry_modal: &mut bool,
     last_visible_signal_refresh: &mut Option<std::time::Instant>,
     foreground_shell_exit_reported: &mut bool,
+    freebuff_retry_policy: &mut FreebuffRetryModalPolicy,
 ) {
     *state = update.state;
     *last_visible_idle = update.visible_idle;
     *last_visible_blocker = update.visible_blocker;
     *last_visible_working = update.visible_working;
+    *last_freebuff_retry_modal = update.freebuff_retry_modal;
     *last_visible_signal_refresh = if update.visible_blocker || update.visible_working {
         Some(observed_at)
     } else {
@@ -373,7 +407,7 @@ async fn apply_agent_detection_publish_update(
         *foreground_shell_exit_reported = true;
     }
     publish_state_changed_event(
-        state_events,
+        state_events.clone(),
         pane_id,
         agent,
         update.state,
@@ -383,6 +417,17 @@ async fn apply_agent_detection_publish_update(
         observed_at,
     )
     .await;
+    if freebuff_retry_policy.observe(
+        agent,
+        update.state,
+        update.visible_blocker,
+        update
+            .freebuff_retry_modal
+            .then_some(crate::detect::FREEBUFF_RELEASED_SESSION_RETRY_MODAL_RULE_ID),
+        update.process_exited,
+    ) {
+        publish_freebuff_retry_modal_detected_event(state_events, pane_id, current_unix_ms()).await;
+    }
 }
 
 const AGENT_MISS_CONFIRMATION_ATTEMPTS: u8 = 6;
@@ -999,7 +1044,9 @@ fn spawn_basic_detection_task(
         let mut last_visible_idle = false;
         let mut last_visible_blocker = false;
         let mut last_visible_working = false;
+        let mut last_freebuff_retry_modal = false;
         let mut last_visible_signal_refresh = None;
+        let mut freebuff_retry_policy = FreebuffRetryModalPolicy::default();
         let mut last_process_check = std::time::Instant::now();
         let mut last_foreground_pgid = None;
         let mut has_process_probe = false;
@@ -1047,7 +1094,9 @@ fn spawn_basic_detection_task(
                 last_visible_idle = false;
                 last_visible_blocker = false;
                 last_visible_working = false;
+                last_freebuff_retry_modal = false;
                 last_visible_signal_refresh = None;
+                freebuff_retry_policy.clear();
                 last_process_check = std::time::Instant::now();
                 last_foreground_pgid = None;
                 has_process_probe = false;
@@ -1166,6 +1215,8 @@ fn spawn_basic_detection_task(
                             == ForegroundShellAgentAction::ReportReplacementProcess;
                     if agent_changed {
                         pending_idle.clear();
+                        freebuff_retry_policy.clear();
+                        last_freebuff_retry_modal = false;
                         last_codex_prompt_ready = false;
                         last_screen_scan_detection_content_seq = None;
                         // A replacement agent must not inherit OSC evidence
@@ -1296,6 +1347,7 @@ fn spawn_basic_detection_task(
                     last_visible_idle,
                     last_visible_blocker,
                     last_visible_working,
+                    last_freebuff_retry_modal,
                     last_visible_signal_refresh,
                     process_exited,
                     agent_changed,
@@ -1309,6 +1361,7 @@ fn spawn_basic_detection_task(
                     visible_idle,
                     visible_blocker,
                     visible_working,
+                    freebuff_retry_modal,
                     process_exited: publish_process_exited,
                 } => {
                     apply_agent_detection_publish_update(
@@ -1320,6 +1373,7 @@ fn spawn_basic_detection_task(
                             visible_idle,
                             visible_blocker,
                             visible_working,
+                            freebuff_retry_modal,
                             process_exited: publish_process_exited,
                         },
                         now,
@@ -1327,8 +1381,10 @@ fn spawn_basic_detection_task(
                         &mut last_visible_idle,
                         &mut last_visible_blocker,
                         &mut last_visible_working,
+                        &mut last_freebuff_retry_modal,
                         &mut last_visible_signal_refresh,
                         &mut foreground_shell_exit_reported,
+                        &mut freebuff_retry_policy,
                     )
                     .await;
                 }
@@ -3030,7 +3086,9 @@ impl PaneRuntime {
                 let mut pending_restore_probe = initial_state.detected_agent.is_some();
                 let mut last_visible_blocker = false;
                 let mut last_visible_working = false;
+                let mut last_freebuff_retry_modal = false;
                 let mut last_visible_signal_refresh = None;
+                let mut freebuff_retry_policy = FreebuffRetryModalPolicy::default();
                 let mut last_detection_text = DetectionTextCache::default();
                 let mut last_screen_scan_detection_content_seq = None;
                 let mut agent_startup_grace_until = None;
@@ -3088,7 +3146,9 @@ impl PaneRuntime {
                         pending_restore_probe = false;
                         last_visible_blocker = false;
                         last_visible_working = false;
+                        last_freebuff_retry_modal = false;
                         last_visible_signal_refresh = None;
+                        freebuff_retry_policy.clear();
                         last_detection_text.clear();
                         last_screen_scan_detection_content_seq = None;
                         agent_startup_grace_until = None;
@@ -3242,6 +3302,8 @@ impl PaneRuntime {
                                         == ForegroundShellAgentAction::ReportReplacementProcess
                                 {
                                     pending_idle.clear();
+                                    freebuff_retry_policy.clear();
+                                    last_freebuff_retry_modal = false;
                                     last_codex_prompt_ready = false;
                                     last_screen_scan_detection_content_seq = None;
                                     // A replacement agent must not inherit OSC
@@ -3400,6 +3462,7 @@ impl PaneRuntime {
                             last_visible_idle,
                             last_visible_blocker,
                             last_visible_working,
+                            last_freebuff_retry_modal,
                             last_visible_signal_refresh,
                             process_exited,
                             agent_changed,
@@ -3413,6 +3476,7 @@ impl PaneRuntime {
                             visible_idle,
                             visible_blocker,
                             visible_working,
+                            freebuff_retry_modal,
                             process_exited: publish_process_exited,
                         } => {
                             apply_agent_detection_publish_update(
@@ -3424,6 +3488,7 @@ impl PaneRuntime {
                                     visible_idle,
                                     visible_blocker,
                                     visible_working,
+                                    freebuff_retry_modal,
                                     process_exited: publish_process_exited,
                                 },
                                 now,
@@ -3431,8 +3496,10 @@ impl PaneRuntime {
                                 &mut last_visible_idle,
                                 &mut last_visible_blocker,
                                 &mut last_visible_working,
+                                &mut last_freebuff_retry_modal,
                                 &mut last_visible_signal_refresh,
                                 &mut foreground_shell_exit_reported,
+                                &mut freebuff_retry_policy,
                             )
                             .await;
                         }
@@ -6937,6 +7004,7 @@ mod tests {
             visible_idle: false,
             visible_blocker: false,
             visible_working: false,
+            matched_rule_id: None,
         };
         let mut last_ready = false;
         let prompt = "› Ask Codex to do anything";
@@ -6967,7 +7035,7 @@ mod tests {
         assert!(rx.try_recv().is_err());
         let working = crate::detect::AgentDetection {
             state: AgentState::Working,
-            ..detection
+            ..detection.clone()
         };
         publish_codex_prompt_observation(
             &tx,

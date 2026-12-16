@@ -727,7 +727,7 @@ path = "codex.toml"
                 Some(crate::detect::manifest::ManifestSource::Remote { .. })
             ));
             assert_eq!(
-                explain.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+                explain.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
                 Some("idle")
             );
 
@@ -793,7 +793,7 @@ path = "codex.toml"
             assert_eq!(explain.state, crate::detect::AgentState::Idle);
             assert_eq!(explain.manifest_version.as_deref(), Some("9999.01.01.2"));
             assert_eq!(
-                explain.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+                explain.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
                 Some("idle")
             );
 
@@ -873,13 +873,13 @@ path = "missing-cursor.toml"
             let codex = crate::detect::manifest::explain(Agent::Codex, "codex-current-ready");
             assert_eq!(codex.manifest_version.as_deref(), Some("9999.01.01.2"));
             assert_eq!(
-                codex.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+                codex.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
                 Some("idle")
             );
             let cursor = crate::detect::manifest::explain(Agent::Cursor, "cursor-initial-ready");
             assert_eq!(cursor.manifest_version.as_deref(), Some("9999.01.01.1"));
             assert_eq!(
-                cursor.matched_rule.as_ref().map(|rule| rule.id.as_str()),
+                cursor.matched_rule.as_ref().map(|rule| rule.id.as_ref()),
                 Some("idle")
             );
 

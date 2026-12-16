@@ -1589,6 +1589,7 @@ impl AppState {
                 })
                 .into_iter()
                 .collect(),
+            AppEvent::FreebuffRetryModalDetected { .. } => Vec::new(),
             AppEvent::HookMetadataReported {
                 pane_id,
                 source,
