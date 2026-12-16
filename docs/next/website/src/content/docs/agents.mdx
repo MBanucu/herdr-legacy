@@ -15,7 +15,7 @@ Other agents still run normally in Herdr panes. They just show up as plain termi
 
 ### Supported by Herdr
 
-Herdr recognizes these agents and reads their state from what they draw on screen. To get the same session back after a Herdr server restart, install the agent's integration with `herdr integration install <name>`. See [Integrations](/docs/integrations/) for what each one installs.
+Herdr recognizes these agents and reads their state from what they draw on screen. Most agents need an integration to get the same session back after a Herdr server restart, installed with `herdr integration install <name>`; Freebuff session discovery and restore are built into Herdr and need no integration. See [Integrations](/docs/integrations/) for what each one installs.
 
 | Agent | Integration | Notes |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ Herdr recognizes these agents and reads their state from what they draw on scree
 | Amp | none | state only |
 | Kiro CLI | none | state only |
 | Maki | none | state only |
-| Freebuff | `freebuff` | screen-manifest state; session discovery built into Herdr |
+| Freebuff | none | screen-manifest state; built-in session discovery and restore; optional no-op compatibility integration |
 | Gemini CLI | none | state only, less tested |
 | Cline | none | state only, less tested |
 
