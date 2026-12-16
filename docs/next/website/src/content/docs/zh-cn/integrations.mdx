@@ -373,13 +373,26 @@ Freebuff 的 `idle`、`working` 和 `blocked` 状态来自 Herdr 的原生屏幕
 
 ### 已释放会话的重试弹窗
 
-Herdr 的原生屏幕检测会将已释放会话的弹窗（`This session was released. Choose a model to start a new session.` 与 `Enter: retry  Esc: back to draft`）分类为阻塞状态。当该精确弹窗规则匹配 Freebuff 窗格时，即使窗格未聚焦，Herdr 也会自动通过窗格运行时先发送获取焦点输入，再发送 Enter，使 Freebuff 内存中排队的任务无需手动输入即可恢复。此行为始终开启，没有配置开关。对于其他 Freebuff 阻塞状态，例如接管、登录入口、登录错误、仓库信任、向用户提问，或没有重试弹窗的会话过期 Error 面板，则不会发送输入。
+Herdr 的原生屏幕检测会将已释放会话的弹窗（`This session was released. Choose a model to start a new session.` 与 `Enter: retry  Esc: back to draft`）分类为阻塞状态。当该精确弹窗规则匹配 Freebuff 窗格时，即使窗格未聚焦，Herdr 也会自动通过窗格运行时先发送获取焦点输入，再发送 Enter，使 Freebuff 内存中排队的任务无需手动输入即可恢复。此行为始终开启，没有配置开关。对于其他 Freebuff 阻塞状态，例如接管、登录入口、登录错误、仓库信任、向用户提问，则不会发送 Enter。运行中会话过期的 Error 面板由下方的独立恢复流程处理。
 
 重试对每次观察到的弹窗期间只执行一次：同一弹窗保持可见时 Herdr 只发送一次 Enter，只有窗格离开该阻塞弹窗状态后才重新准备触发，并且在重试后短暂的 `working`/`idle` 闪烁期间不会再次发送 Enter。由于该动作始终开启且立即执行，它会采用 Freebuff 的默认/免费会话模型；合成 Enter 可能与即将按 Esc 或选择其他模型的用户操作发生竞争。精确规则保护和一次性行为将此风险限制在有限范围内。
 
 要观察结果，可通过 JSON API/CLI 检查窗格或智能体：重试成功后，`pane get`、`pane list`、`agent get` 和 `agent list` 会包含可选的 `auto_retry` 对象，其中有 `rule_id`、`attempts` 和 `last_attempt_at_unix_ms`，对应的 `pane.updated` 事件也携带相同字段。弹窗仍可见时，`herdr agent explain <pane>` 会继续报告 `matched_rule: freebuff_released_session_modal`；在 Freebuff 于同一聊天中处理排队消息期间，窗格状态会变为 `working`。
 
 Herdr 能识别原生二进制、`node`/`bun` 包装的脚本、已知的 `node_modules/freebuff` 入口，以及 `npx`、`npm exec`、`bunx`、`pnpm dlx`/`exec` 和 `yarn dlx`/`exec` 启动器；如果宿主可见的包装器隐藏了进程，请设置 `HERDR_AGENT=freebuff`。
+
+### 会话过期 Error 面板恢复
+
+当 Herdr 的原生屏幕检测在 Freebuff 窗格上匹配到运行中会话过期的 Error 面板（`freebuff_session_expired_error`）时，Herdr 会通过现有 Freebuff 提示路径（包括获取焦点处理），为已聚焦和未聚焦窗格自动提交一条后续消息。恢复始终开启，没有可选开关。消息默认为 `continue`，可通过以下配置更改：
+
+```toml
+[agents]
+freebuff_recovery_message = "continue"
+```
+
+恢复对每次观察到的 Error 期间只执行一次：当 Error 面板保持选中时 Herdr 只提交一次消息，只有窗格离开 Error 状态并再次进入后才重新准备触发，并且不会恢复其他阻塞状态。当已释放会话的重试弹窗同时可见时，选中的状态是弹窗规则，因此 Herdr 只执行弹窗重试，不会同时发送恢复消息。后续消息提交后若出现已释放会话的重试弹窗，则由上方的自动重试路径处理。精确规则守卫和一次性行为使短暂的 `working`/`idle`/`working` 切换保持有限。
+
+要观察结果，可通过 JSON API/CLI 检查窗格或智能体：`pane get`、`pane list`、`agent get` 和 `agent list` 会包含可选的 `auto_retry` 对象，对应的 `pane.updated` 事件也携带相同字段。Error 面板恢复后，`rule_id` 为 `freebuff_session_expired_error`；若随后重试已释放会话弹窗，记录会更新为 `freebuff_released_session_modal`。`herdr agent explain <pane>` 会继续报告匹配的规则。由于该动作始终开启且立即执行，可能与即将手动处理 Error 面板的用户操作发生竞争；一次性保护会将这一风险限制在有限范围内。
 
 ### Android 与 Termux
 

@@ -140,6 +140,13 @@ pub enum AppEvent {
         rule_id: String,
         observed_at_unix_ms: u64,
     },
+    /// A Freebuff pane showed the mid-run session-expired Error panel and the
+    /// one-shot auto-recovery policy requested a follow-up message.
+    FreebuffSessionExpiredErrorDetected {
+        pane_id: PaneId,
+        rule_id: String,
+        observed_at_unix_ms: u64,
+    },
     /// A reporter supplied the command that resumes its own session.
     AgentResumeReported {
         pane_id: PaneId,
