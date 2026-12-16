@@ -82,7 +82,7 @@ enum FreebuffSessionAuthority {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct FreebuffSessionState {
     authority: Option<FreebuffSessionAuthority>,
-    pending_new_chat: bool,
+    pending_new_chat: crate::agent_resume::FreebuffNewChatState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,6 +341,10 @@ impl TerminalState {
         self.terminal_title
             .as_deref()
             .and_then(super::stripped_terminal_title)
+    }
+
+    pub(crate) fn freebuff_new_chat_state(&self) -> crate::agent_resume::FreebuffNewChatState {
+        self.freebuff_session.pending_new_chat
     }
 
     pub(crate) fn set_terminal_title(&mut self, title: Option<String>) -> TerminalTitleChange {
@@ -1520,7 +1524,7 @@ impl TerminalState {
     }
 
     fn is_freebuff_session(session: &crate::agent_resume::PersistedAgentSession) -> bool {
-        session.source == "herdr:freebuff" && session.agent == "freebuff"
+        crate::agent_resume::is_freebuff_session_owner(&session.source, &session.agent)
     }
 
     fn reset_freebuff_session_state(&mut self) {
@@ -1690,7 +1694,7 @@ impl TerminalState {
     ) {
         if Self::is_freebuff_session(&session) {
             // A pending `/new` clear suppresses restored/seeded Freebuff ids.
-            if self.freebuff_session.pending_new_chat {
+            if self.freebuff_session.pending_new_chat.is_pending() {
                 return;
             }
             let same_native_identity = self
@@ -1701,7 +1705,7 @@ impl TerminalState {
             if !same_native_identity {
                 self.freebuff_session.authority = Some(FreebuffSessionAuthority::Provisional);
             }
-            self.freebuff_session.pending_new_chat = false;
+            self.freebuff_session.pending_new_chat.resolve();
         } else {
             self.reset_freebuff_session_state();
         }
@@ -1712,12 +1716,14 @@ impl TerminalState {
         &mut self,
         session: crate::agent_resume::PersistedAgentSession,
     ) {
-        if Self::is_freebuff_session(&session) && self.freebuff_session.pending_new_chat {
+        if Self::is_freebuff_session(&session)
+            && self.freebuff_session.pending_new_chat.is_pending()
+        {
             return;
         }
         if Self::is_freebuff_session(&session) {
             self.freebuff_session.authority = Some(FreebuffSessionAuthority::Provisional);
-            self.freebuff_session.pending_new_chat = false;
+            self.freebuff_session.pending_new_chat.resolve();
         } else {
             self.reset_freebuff_session_state();
         }
@@ -1813,7 +1819,7 @@ impl TerminalState {
                 // hint, and ends any pending `/new` window even when the id
                 // itself is unchanged.
                 self.freebuff_session.authority = Some(FreebuffSessionAuthority::Native);
-                self.freebuff_session.pending_new_chat = false;
+                self.freebuff_session.pending_new_chat.resolve();
                 if managed_launch_confirmed {
                     self.managed_agent_launch_session = None;
                 }
@@ -1828,7 +1834,7 @@ impl TerminalState {
                         && authority.session_ref.is_some()
                 });
                 self.freebuff_session.authority = None;
-                self.freebuff_session.pending_new_chat = true;
+                self.freebuff_session.pending_new_chat.arm();
                 if !persisted_matches_owner && !hook_has_session {
                     return None;
                 }
@@ -1918,7 +1924,7 @@ impl TerminalState {
         if !self.accept_hook_report(&source, seq) {
             return None;
         }
-        if self.freebuff_session.pending_new_chat {
+        if self.freebuff_session.pending_new_chat.is_pending() {
             return None;
         }
         let current = self.current_freebuff_session_ref()?;
@@ -7312,7 +7318,7 @@ mod tests {
             .expect("/new clear");
         assert!(cleared.session_ref_changed);
         assert!(terminal.persisted_agent_session.is_none());
-        assert!(terminal.freebuff_session.pending_new_chat);
+        assert!(terminal.freebuff_session.pending_new_chat.is_pending());
 
         // The pending /new window blocks reporter hints for both the old and a
         // different chat until native evidence resolves a chat again.
@@ -7348,7 +7354,7 @@ mod tests {
 
         // Repeating the clear keeps the window armed without a mutation.
         assert!(terminal.set_native_freebuff_session(None).is_none());
-        assert!(terminal.freebuff_session.pending_new_chat);
+        assert!(terminal.freebuff_session.pending_new_chat.is_pending());
         assert!(terminal.persisted_agent_session.is_none());
 
         // Native resolution of a different chat ends the window; stale
@@ -7357,7 +7363,7 @@ mod tests {
             .set_native_freebuff_session(Some(new.clone()))
             .expect("native resolution after /new");
         assert!(resolved.session_ref_changed);
-        assert!(!terminal.freebuff_session.pending_new_chat);
+        assert!(!terminal.freebuff_session.pending_new_chat.is_pending());
         assert_eq!(
             terminal
                 .persisted_agent_session
@@ -7460,7 +7466,10 @@ mod tests {
             .set_native_freebuff_session(None)
             .is_some_and(|mutation| mutation.session_ref_changed));
         assert!(restored_pending.persisted_agent_session.is_none());
-        assert!(restored_pending.freebuff_session.pending_new_chat);
+        assert!(restored_pending
+            .freebuff_session
+            .pending_new_chat
+            .is_pending());
         restored_pending.set_persisted_agent_session(crate::agent_resume::PersistedAgentSession {
             source: "herdr:freebuff".into(),
             agent: "freebuff".into(),
@@ -7523,7 +7532,7 @@ mod tests {
             .set_native_freebuff_session(None)
             .is_some_and(|mutation| mutation.session_ref_changed));
         assert!(launch.persisted_agent_session.is_none());
-        assert!(launch.freebuff_session.pending_new_chat);
+        assert!(launch.freebuff_session.pending_new_chat.is_pending());
     }
 
     #[test]

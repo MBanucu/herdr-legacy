@@ -1031,6 +1031,28 @@ mod tests {
             .to_string()
     }
 
+    fn round_trip_freebuff_agent_session(
+        state: &crate::app::AppState,
+        pane_id: crate::layout::PaneId,
+    ) -> Option<super::super::snapshot::PaneAgentSessionSnapshot> {
+        let snapshot = crate::persist::capture(
+            &state.workspaces,
+            &state.terminals,
+            &crate::terminal::TerminalRuntimeRegistry::new(),
+            state.active,
+            state.selected,
+        );
+        let json = serde_json::to_string(&snapshot).expect("serialize snapshot");
+        let parsed =
+            super::super::snapshot::parse_snapshot(&json).expect("parse snapshot round trip");
+        parsed.workspaces[0].tabs[0]
+            .panes
+            .get(&pane_id.raw())
+            .expect("pane snapshot")
+            .agent_session
+            .clone()
+    }
+
     #[cfg(windows)]
     fn test_restore_shell() -> &'static str {
         "C:\\Windows\\System32\\whoami.exe"
@@ -1350,6 +1372,139 @@ mod tests {
             Some("RESTORED_HISTORY\r\n"),
             "without an agent resume the shell restores its normal history"
         );
+    }
+
+    #[test]
+    fn freebuff_new_chat_snapshot_restore_round_trip_covers_aliases_and_prompts() {
+        let old_chat = "2026-12-15T03-35-05.448Z";
+        let new_chat = "2026-12-15T04-10-00.000Z";
+        let history = super::super::snapshot::PaneHistorySnapshot {
+            ansi: "RESTORED_HISTORY\r\n".into(),
+            lines: 1,
+        };
+        let titles = [
+            "Freebuff: /new",
+            "Freebuff: /n",
+            "Freebuff: /clear",
+            "Freebuff: /c",
+            "Freebuff: /reset",
+            "Freebuff: /new fix the failing test",
+            "Freebuff: /clear a prompt",
+        ];
+
+        for (index, title) in titles.into_iter().enumerate() {
+            assert!(
+                crate::freebuff_session::freebuff_title_starts_new_chat(title),
+                "fixture title must be a new-chat signal: {title:?}"
+            );
+            let mut state = crate::app::AppState::test_new();
+            state.workspaces = vec![crate::workspace::Workspace::test_new(&format!(
+                "freebuff-new-round-trip-{index}"
+            ))];
+            state.ensure_test_terminals();
+            state.active = Some(0);
+            state.selected = 0;
+            let root = state.workspaces[0].tabs[0].root_pane;
+            let terminal_id = state.workspaces[0].tabs[0].panes[&root]
+                .attached_terminal_id
+                .clone();
+            let terminal = state.terminals.get_mut(&terminal_id).unwrap();
+            terminal.set_detected_state(
+                Some(crate::detect::Agent::Freebuff),
+                crate::detect::AgentState::Idle,
+            );
+            terminal
+                .set_native_freebuff_session(Some(
+                    crate::agent_resume::AgentSessionRef::id(old_chat).unwrap(),
+                ))
+                .expect("initial Freebuff chat");
+
+            // Normal quit while the old chat is active still resumes it.
+            let normal = round_trip_freebuff_agent_session(&state, root);
+            let mut resumed = HashSet::new();
+            let mut agent_restore = AgentRestoreState {
+                enabled: true,
+                resumed_sessions: &mut resumed,
+            };
+            let normal_startup = pane_restore_startup(
+                normal.as_ref(),
+                None,
+                std::path::Path::new("/a"),
+                Some(&history),
+                &mut agent_restore,
+            );
+            assert_eq!(
+                normal_startup
+                    .restore_plan
+                    .expect("normal restore plan")
+                    .argv,
+                vec!["freebuff", "--continue", old_chat]
+            );
+            assert!(normal_startup.initial_history_ansi.is_none());
+
+            // Stopping after `/new` (alias or prompt) before the first new-chat
+            // log write persists no resumable id; restore yields shell history.
+            let _ =
+                state.handle_app_event(crate::events::AppEvent::NativeFreebuffSessionResolved {
+                    pane_id: root,
+                    session_ref: None,
+                });
+            let pending = round_trip_freebuff_agent_session(&state, root);
+            assert!(
+                pending.is_none(),
+                "pending /new must not persist the superseded chat ({title})"
+            );
+            let mut resumed = HashSet::new();
+            let mut agent_restore = AgentRestoreState {
+                enabled: true,
+                resumed_sessions: &mut resumed,
+            };
+            let pending_startup = pane_restore_startup(
+                pending.as_ref(),
+                None,
+                std::path::Path::new("/a"),
+                Some(&history),
+                &mut agent_restore,
+            );
+            assert!(pending_startup.restore_plan.is_none());
+            assert_eq!(
+                pending_startup.initial_history_ansi,
+                Some("RESTORED_HISTORY\r\n")
+            );
+
+            // Once the first new-chat log resolves natively, restore resumes the
+            // new chat normally.
+            let _ =
+                state.handle_app_event(crate::events::AppEvent::NativeFreebuffSessionResolved {
+                    pane_id: root,
+                    session_ref: Some(crate::agent_resume::AgentSessionRef::id(new_chat).unwrap()),
+                });
+            let resolved = round_trip_freebuff_agent_session(&state, root);
+            let resolved_session = resolved
+                .as_ref()
+                .expect("new chat persisted after resolution");
+            assert_eq!(resolved_session.value, new_chat);
+            let mut resumed = HashSet::new();
+            let mut agent_restore = AgentRestoreState {
+                enabled: true,
+                resumed_sessions: &mut resumed,
+            };
+            let resolved_startup = pane_restore_startup(
+                resolved.as_ref(),
+                None,
+                std::path::Path::new("/a"),
+                Some(&history),
+                &mut agent_restore,
+            );
+            assert_eq!(
+                resolved_startup
+                    .restore_plan
+                    .expect("new restore plan")
+                    .argv,
+                vec!["freebuff", "--continue", new_chat]
+            );
+            assert!(resolved_startup.initial_history_ansi.is_none());
+        }
     }
 
     #[test]
