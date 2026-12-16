@@ -5,7 +5,7 @@
 //! Process and session inspection come from the shared Linux-family procfs
 //! implementation; this module owns only the Termux-specific policy overrides.
 
-use super::{HostPowerEvent, HostShutdownIntentCell};
+use super::{AppPathPolicy, CapabilitySupport, HostPowerEvent, HostShutdownIntentCell};
 
 pub(super) const DEFAULT_PANE_SHELL: &str = "/data/data/com.termux/files/usr/bin/sh";
 pub(super) const COMMAND_SHELL: &str = "/data/data/com.termux/files/usr/bin/sh";
@@ -19,8 +19,29 @@ pub(super) const SSH_MULTIPLEXING: bool = false;
 pub(super) const SSH_TMP_FALLBACK: bool = false;
 pub(super) const REMOTE_BRIDGE_TMP_FALLBACK: bool = false;
 
+// Shared Unix path resolution uses Termux HOME and honors XDG overrides.
+pub(super) const APP_PATHS: AppPathPolicy = AppPathPolicy {
+    honors_xdg_env: true,
+    home_fallback: true,
+};
+
+// Same-UID procfs facts are required for agent/foreground detection, but may
+// be restricted. Callers must degrade without panic or mis-attribution.
+pub(super) const PROCESS_INSPECTION: CapabilitySupport = CapabilitySupport::BestEffort;
+// /proc/<pid>/fd and environ/cmdline are best-effort; Freebuff falls back to
+// project log scanning when open descriptors are empty or unreadable.
+pub(super) const PROCESS_OPEN_FILE_INSPECTION: CapabilitySupport = CapabilitySupport::BestEffort;
+// Shared Unix PTY behavior is supported on Termux.
+pub(super) const PTY: CapabilitySupport = CapabilitySupport::Supported;
+// Android has no logind/systemd or launchd host service monitors.
+pub(super) const HOST_POWER_MONITOR: CapabilitySupport = CapabilitySupport::Disabled;
+pub(super) const HOST_SHUTDOWN_MONITOR: CapabilitySupport = CapabilitySupport::Disabled;
+// The Android target never needs WSL runtime marker probing.
+pub(super) const WSL_DETECTION: bool = false;
+
+pub(super) const IN_APP_SELF_UPDATE: CapabilitySupport = CapabilitySupport::Disabled;
 pub(super) const SELF_UPDATE_DISABLED_MESSAGE: Option<&str> = Some(
-    "self-update is disabled for Termux packages; rerun the herdr-termux installer to install a package update",
+    "self-update is disabled for Android/Termux builds; update with the install script or package manager",
 );
 pub(super) const BACKGROUND_UPDATE_CHECKS: bool = false;
 
@@ -53,5 +74,35 @@ mod tests {
         assert!(!REMOTE_BRIDGE_TMP_FALLBACK);
         assert!(SELF_UPDATE_DISABLED_MESSAGE.is_some());
         assert!(!BACKGROUND_UPDATE_CHECKS);
+    }
+
+    #[test]
+    fn termux_capabilities_cover_supported_best_effort_and_disabled_outcomes() {
+        assert!(APP_PATHS.honors_xdg_env);
+        assert!(APP_PATHS.home_fallback);
+        assert_eq!(PROCESS_INSPECTION, CapabilitySupport::BestEffort);
+        assert_eq!(PROCESS_OPEN_FILE_INSPECTION, CapabilitySupport::BestEffort);
+        assert_eq!(PTY, CapabilitySupport::Supported);
+        assert_eq!(HOST_POWER_MONITOR, CapabilitySupport::Disabled);
+        assert_eq!(HOST_SHUTDOWN_MONITOR, CapabilitySupport::Disabled);
+        assert!(!WSL_DETECTION);
+        assert_eq!(IN_APP_SELF_UPDATE, CapabilitySupport::Disabled);
+        assert!(SELF_UPDATE_DISABLED_MESSAGE
+            .is_some_and(|message| message.starts_with("self-update is disabled")));
+    }
+
+    #[test]
+    fn termux_self_update_fails_before_any_channel_or_network_work() {
+        let error = crate::update::self_update(crate::update::SelfUpdateOptions::default())
+            .expect_err("Termux self-update must be disabled");
+        assert_eq!(error, SELF_UPDATE_DISABLED_MESSAGE.unwrap());
+        assert_eq!(
+            crate::platform::self_update_capability(),
+            CapabilitySupport::Disabled
+        );
+        assert_eq!(
+            crate::platform::background_update_capability(),
+            CapabilitySupport::Disabled
+        );
     }
 }

@@ -184,6 +184,7 @@ pub(crate) struct FreebuffPaneDiscovery {
 pub(crate) struct FreebuffSessionDiscovery<'a> {
     probe: &'a dyn FreebuffProcessProbe,
     config_dir_override: Option<&'a Path>,
+    open_file_inspection: bool,
 }
 
 impl<'a> FreebuffSessionDiscovery<'a> {
@@ -193,6 +194,9 @@ impl<'a> FreebuffSessionDiscovery<'a> {
         FreebuffSessionDiscovery {
             probe: &PLATFORM_FREEBUFF_PROCESS_PROBE,
             config_dir_override: None,
+            open_file_inspection: crate::platform::capabilities()
+                .process_open_file_inspection
+                .available(),
         }
     }
 
@@ -202,6 +206,7 @@ impl<'a> FreebuffSessionDiscovery<'a> {
         Self {
             probe,
             config_dir_override: None,
+            open_file_inspection: true,
         }
     }
 
@@ -211,6 +216,12 @@ impl<'a> FreebuffSessionDiscovery<'a> {
         config_dir_override: Option<&'a Path>,
     ) -> Self {
         self.config_dir_override = config_dir_override;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_open_file_inspection(mut self, enabled: bool) -> Self {
+        self.open_file_inspection = enabled;
         self
     }
 
@@ -229,14 +240,17 @@ impl<'a> FreebuffSessionDiscovery<'a> {
         }
         let cwd = freebuff_cwd_with(job, agent_pid, |pid| self.probe.process_cwd(pid))?;
         let config_dir = self.resolve_config_dir()?;
-        let observations: Vec<FreebuffProcessObservation> = job
-            .processes
-            .iter()
-            .map(|process| FreebuffProcessObservation {
-                pid: process.pid,
-                open_files: self.probe.open_file_paths(process.pid),
-            })
-            .collect();
+        let observations: Vec<FreebuffProcessObservation> = if self.open_file_inspection {
+            job.processes
+                .iter()
+                .map(|process| FreebuffProcessObservation {
+                    pid: process.pid,
+                    open_files: self.probe.open_file_paths(process.pid),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let chat = resolve_active_chat_with_observations(&cwd, &config_dir, job, &observations);
         Some(FreebuffPaneDiscovery { chat })
     }
@@ -1671,6 +1685,41 @@ mod tests {
             resolve_active_chat_with_observations(&cwd, &config, &job, &[]),
             Some(expected_chat(&cwd, &config, new_chat)),
             "fallback scan must stay scoped to the foreground job PIDs"
+        );
+    }
+
+    #[test]
+    fn disabled_open_file_inspection_skips_fd_probes_and_uses_project_scan() {
+        let temp = TestDir::new("capability-fallback");
+        let config = temp.path().join("config");
+        let cwd = cwd_for(temp.path(), "alpha");
+        let chat_id = "2026-12-15T04:02:00.000Z";
+        let log = write_log(
+            &config,
+            &cwd,
+            chat_id,
+            &[
+                log_line(4342, "2026-12-15T04:02:01.000Z", "Fresh prompt"),
+                log_line(4342, "2026-12-15T04:02:02.000Z", "Main prompt finished"),
+            ],
+        );
+        let job = node_wrapped_freebuff_job(4341, 4342);
+        let probe = FixtureProbe::new(&cwd).with_open_files(4342, vec![log]);
+        let discovery = FreebuffSessionDiscovery::with_probe(&probe)
+            .with_config_dir_override(Some(&config))
+            .with_open_file_inspection(false);
+
+        assert_eq!(
+            discovery
+                .discover_pane(&job, None)
+                .and_then(|discovered| discovered.chat),
+            Some(expected_chat(&cwd, &config, chat_id)),
+            "disabled open-file inspection must still resolve through project logs"
+        );
+        assert_eq!(
+            probe.open_file_probes(),
+            0,
+            "a disabled capability must not probe process file descriptors"
         );
     }
 
