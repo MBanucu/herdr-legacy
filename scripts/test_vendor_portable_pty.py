@@ -103,6 +103,60 @@ class VendorPortablePtyTests(unittest.TestCase):
                 f"stderr:\n{result.stderr}",
             )
 
+    def test_android_shell_fallback_is_documented_in_patch_index(self) -> None:
+        project_root = Path(__file__).resolve().parent.parent
+        index = (project_root / "vendor" / "portable-pty.patches.md").read_text()
+        marker = "## 0005 prefer Termux shell on Android\n"
+        self.assertIn(marker, index)
+        section = index.split(marker, 1)[1].split("\n## ", 1)[0]
+
+        for expected in [
+            "status: active\n",
+            "patch: `vendor/patches/portable-pty/0005-android-termux-shell-fallback.patch`\n",
+            "herdr issue: https://github.com/MBanucu/herdr/issues/70\n",
+            "upstream discussion:",
+            "upstream pr: none\n",
+            "vendored base: `portable-pty 0.9.0`\n",
+            "local files:\n\n- `vendor/portable-pty/src/cmdbuilder.rs`\n",
+            "reason:",
+            "remove when:",
+            "verification:",
+        ]:
+            self.assertIn(expected, section)
+
+    def test_android_shell_fallback_patch_matches_vendored_source(self) -> None:
+        project_root = Path(__file__).resolve().parent.parent
+        patch = (
+            project_root
+            / "vendor"
+            / "patches"
+            / "portable-pty"
+            / "0005-android-termux-shell-fallback.patch"
+        ).read_text()
+        source = (
+            project_root / "vendor" / "portable-pty" / "src" / "cmdbuilder.rs"
+        ).read_text()
+
+        for expected in [
+            '#[cfg(target_os = "android")]\n',
+            'fn get_shell() -> String {\n',
+            '#[cfg(all(unix, not(target_os = "android")))]\n',
+            "libc::getpwuid(libc::getuid())",
+            '"/bin/sh".into()',
+        ]:
+            self.assertIn(expected, source)
+
+        for expected in [
+            '+#[cfg(target_os = "android")]\n',
+            '+const TERMUX_SHELL: &str = "/data/data/com.termux/files/usr/bin/bash";\n',
+            '+const ANDROID_SYSTEM_SHELL: &str = "/system/bin/sh";\n',
+            '+fn android_fallback_shell(termux_shell_executable: bool) -> String {\n',
+            '+#[cfg(all(unix, not(target_os = "android")))]\n',
+            '+    fn android_shell_fallback_prefers_termux_bash() {\n',
+            '+    fn android_shell_fallback_uses_system_sh_without_termux_bash() {\n',
+        ]:
+            self.assertIn(expected, patch)
+
     def test_windows_conpty_loader_uses_only_controlled_sources(self) -> None:
         project_root = Path(__file__).resolve().parent.parent
         source = project_root / "vendor" / "portable-pty" / "src" / "win" / "psuedocon.rs"
