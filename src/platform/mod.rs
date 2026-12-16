@@ -14,6 +14,9 @@ mod android;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CapabilitySupport {
     Supported,
+    // Constructed by the Android provider; non-Android providers only use
+    // Supported/Disabled.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     BestEffort,
     Disabled,
 }
