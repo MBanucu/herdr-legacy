@@ -302,7 +302,7 @@ herdr pane release-agent <pane_id> \
 
 Arguments after `--` are the command Herdr runs to resume this session after a server restart. The first argument must be a plain command name on `PATH`, and no argument may contain an apostrophe.
 
-`pane get`, `pane list`, `agent get`, and `agent list` include a read-only `agent_session` object when an official integration has reported a native session reference. If no native session reference is stored, the field is omitted.
+`pane get`, `pane list`, `agent get`, and `agent list` include a read-only `agent_session` object when Herdr has a stored native session reference from its built-in Freebuff discovery or an official Herdr integration. If no native session reference is stored, the field is omitted.
 
 Those commands include `foreground_cwd` when Herdr can resolve the cwd of the foreground process controlling the pane. The `cwd` field remains the pane/workspace cwd used for labels and follow-cwd behavior.
 
@@ -461,6 +461,8 @@ herdr integration uninstall grok
 herdr integration uninstall freebuff
 herdr integration status [--outdated-only]
 ```
+
+`freebuff` is an optional compatibility no-op; Freebuff detection, session identity, and restore work without it. See [Integrations](/docs/integrations/#freebuff).
 
 ## Plugins
 
