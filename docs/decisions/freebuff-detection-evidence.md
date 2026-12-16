@@ -10,6 +10,14 @@ manifest. It records the gate audit and versioned live evidence only; it does
 not change the manifest, detection engine, or bundled rule IDs. Manifest
 corrections and new or changed rules belong to #78 and later work.
 
+The repeatable workflow for re-running this smoke after a manifest or Freebuff
+CLI change is in
+[`freebuff-detection-smoke-procedure.md`](freebuff-detection-smoke-procedure.md),
+with guarded staging, reload, capture, and cleanup helpers in
+`scripts/freebuff_detection_smoke.py`. The outcomes below remain the baseline
+for these versions; new runs should follow that procedure and record the same
+versioned per-state results.
+
 ## Version and method
 
 | Item | Value |
@@ -24,7 +32,10 @@ corrections and new or changed rules belong to #78 and later work.
 The override was loaded with `herdr server reload-agent-manifests` against the
 disposable session. `herdr agent explain <pane> --json` confirmed
 `manifest_source` pointed at the override and `manifest_version` was
-`2026.12.15.3` for the captured states.
+`2026.12.15.3` for the captured states. See the
+[repeatable smoke procedure](freebuff-detection-smoke-procedure.md) for the
+isolated-session, pre-existing-override guard, capture, and restore/removal
+steps used to reproduce this validation.
 
 For each captured state:
 
