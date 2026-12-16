@@ -30,7 +30,7 @@ pkg install curl gawk coreutils
 
 ### Install with the script
 
-The installer detects Termux when `uname -s` is `Linux` and `uname -o` is `Android`, requires `aarch64`, reads the `termux-aarch64` asset URL and SHA-256 from the fork release manifest, downloads and verifies the binary, and installs it to `$HOME/.local/bin/herdr` by default. Run:
+The installer detects Termux when `uname -s` is `Linux` and `uname -o` is `Android`, requires `aarch64`, reads the `termux-aarch64` asset URL and SHA-256 from the fork release manifest, downloads and verifies the binary, and installs it to `$PREFIX/bin/herdr` by default. Run:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
@@ -45,19 +45,19 @@ curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/i
   | sh -s -- --channel preview
 ```
 
-Use the same `HERDR_INSTALL_DIR` when installing to `$PREFIX/bin`. The installer validates the selected manifest's channel and schema, verifies `assets.termux-aarch64.sha256` for previews or `sha256.termux-aarch64` for stable, and never switches channels implicitly. `HERDR_MANIFEST_URL` is only a transport override. Preview binaries report `<base_version>-preview.<build_id>` from `herdr --version`.
+The installer validates the selected manifest's channel and schema, verifies `assets.termux-aarch64.sha256` for previews or `sha256.termux-aarch64` for stable, and never switches channels implicitly. `HERDR_MANIFEST_URL` is only a transport override. Preview binaries report `<base_version>-preview.<build_id>` from `herdr --version`.
 
-If `$HOME/.local/bin` is not on your `PATH`, add it:
-
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-Or install directly into the Termux prefix, which is already on `PATH`:
+On Termux the default install directory is `$PREFIX/bin`, which is already on `PATH`. To install somewhere else, set `HERDR_INSTALL_DIR`, for example:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
-  | HERDR_INSTALL_DIR="$PREFIX/bin" sh
+  | HERDR_INSTALL_DIR="$HOME/.local/bin" sh
+```
+
+If that directory is not on your `PATH`, add it:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 Verify the installation:
@@ -154,7 +154,7 @@ In-app `herdr update` and background update checks are disabled on the Android t
 self-update is disabled for Android/Termux builds; update with the install script or package manager
 ```
 
-`herdr channel set` also prints that guidance and does not perform a self-update. Update out-of-band by rerunning the fork installer with the same `HERDR_INSTALL_DIR` you used originally:
+`herdr channel set` also prints that guidance and does not perform a self-update. Update out-of-band by rerunning the fork installer with the same `HERDR_INSTALL_DIR` you used originally, if any:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
@@ -176,7 +176,7 @@ herdr session stop <name>   # repeat for each named session
 Remove the binary from the directory where you installed it, along with Herdr's configuration and state directories:
 
 ```bash
-rm -f "$HOME/.local/bin/herdr"   # or "$PREFIX/bin/herdr"
+rm -f "$PREFIX/bin/herdr"   # or "$HERDR_INSTALL_DIR/herdr"
 rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/herdr"
 rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/herdr"
 ```
