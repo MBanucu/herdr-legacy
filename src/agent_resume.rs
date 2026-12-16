@@ -95,6 +95,44 @@ pub struct PersistedAgentSession {
     pub session_ref: AgentSessionRef,
 }
 
+pub(crate) const FREEBUFF_SESSION_SOURCE: &str = "herdr:freebuff";
+pub(crate) const FREEBUFF_SESSION_AGENT: &str = "freebuff";
+
+pub(crate) fn is_freebuff_session_owner(source: &str, agent: &str) -> bool {
+    source == FREEBUFF_SESSION_SOURCE && agent == FREEBUFF_SESSION_AGENT
+}
+
+/// Server-owned pending `/new` window for a Freebuff pane.
+///
+/// Native capture arms this window when Freebuff submits `/new` (including
+/// aliases and `/new <prompt>`) and resolves it when fresh native evidence
+/// establishes the active chat. Persistence, API projection, and restore
+/// consume this state instead of re-deriving the window from live titles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct FreebuffNewChatState {
+    pending: bool,
+}
+
+impl FreebuffNewChatState {
+    pub(crate) fn is_pending(self) -> bool {
+        self.pending
+    }
+
+    pub(crate) fn arm(&mut self) {
+        self.pending = true;
+    }
+
+    pub(crate) fn resolve(&mut self) {
+        self.pending = false;
+    }
+
+    /// Whether a session owned by this source/agent must be withheld while the
+    /// pending window is active.
+    pub(crate) fn withholds(self, source: &str, agent: &str) -> bool {
+        self.pending && is_freebuff_session_owner(source, agent)
+    }
+}
+
 impl AgentSessionRef {
     pub fn id(value: impl Into<String>) -> Option<Self> {
         let value = value.into();

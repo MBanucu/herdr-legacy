@@ -350,12 +350,9 @@ fn capture_tab(
             })
             .unwrap_or_default();
         let launch_argv = terminal.and_then(|terminal| terminal.launch_argv.clone());
-        let new_chat_pending = terminal_id
-            .and_then(|id| terminal_runtimes.get(id))
-            .and_then(|runtime| runtime.terminal_title())
-            .is_some_and(|title| {
-                crate::freebuff_session::freebuff_title_holds_pending_new_chat(&title)
-            });
+        let freebuff_new_chat = terminal
+            .map(crate::terminal::TerminalState::freebuff_new_chat_state)
+            .unwrap_or_default();
         let agent_session = terminal
             .and_then(|terminal| {
                 if let Some(authority) = terminal.hook_authority.as_ref() {
@@ -378,18 +375,18 @@ fn capture_tab(
                         value: session.session_ref.value.clone(),
                     })
             })
-            .filter(|session| {
-                !(new_chat_pending
-                    && session.source == "herdr:freebuff"
-                    && session.agent == "freebuff")
-            });
-        let agent_resume = terminal
-            .and_then(|terminal| terminal.reported_resume())
-            .map(|resume| PaneAgentResumeSnapshot {
+            .filter(|session| !freebuff_new_chat.withholds(&session.source, &session.agent));
+        let agent_resume = terminal.and_then(|terminal| {
+            let resume = terminal.reported_resume()?;
+            if freebuff_new_chat.withholds(&resume.source, &resume.agent) {
+                return None;
+            }
+            Some(PaneAgentResumeSnapshot {
                 source: resume.source.clone(),
                 agent: resume.agent.clone(),
                 argv: resume.argv.clone(),
-            });
+            })
+        });
         panes.insert(
             id.raw(),
             PaneSnapshot {
@@ -1434,15 +1431,16 @@ mod tests {
         assert_eq!(restored_session, agent_session);
     }
 
-    #[tokio::test]
-    async fn capture_withholds_native_freebuff_session_while_new_chat_title_is_pending() {
+    #[test]
+    fn capture_withholds_native_freebuff_session_while_new_chat_is_pending() {
         let mut state = state_with_workspaces(&["one"]);
         let root = state.workspaces[0].tabs[0].root_pane;
         state.ensure_test_terminals();
         let terminal_id = state.workspaces[0].tabs[0].panes[&root]
             .attached_terminal_id
             .clone();
-        let chat_id = "2026-12-15T03-35-05.448Z";
+        let old_chat = "2026-12-15T03-35-05.448Z";
+        let new_chat = "2026-12-15T04-10-00.000Z";
         let terminal = state.terminals.get_mut(&terminal_id).unwrap();
         terminal.set_detected_state(
             Some(crate::detect::Agent::Freebuff),
@@ -1450,26 +1448,38 @@ mod tests {
         );
         terminal
             .set_native_freebuff_session(Some(
-                crate::agent_resume::AgentSessionRef::id(chat_id).unwrap(),
+                crate::agent_resume::AgentSessionRef::id(old_chat).unwrap(),
             ))
             .expect("native Freebuff capture");
 
-        let runtime = crate::terminal::TerminalRuntime::test_with_screen_bytes(80, 24, b"");
-        runtime.test_process_pty_bytes(b"\x1b]0;Freebuff: /new\x07");
-        let mut terminal_runtimes = TerminalRuntimeRegistry::new();
-        terminal_runtimes.insert(terminal_id.clone(), runtime);
-
+        let _ = state.handle_app_event(crate::events::AppEvent::NativeFreebuffSessionResolved {
+            pane_id: root,
+            session_ref: None,
+        });
+        let terminal_runtimes = TerminalRuntimeRegistry::new();
         let snapshot = capture_from_state_with_runtimes(&state, &terminal_runtimes);
         assert!(
             snapshot.workspaces[0].tabs[0].panes[&root.raw()]
                 .agent_session
                 .is_none(),
-            "stopping in a bare /new window must not persist the stale chat"
+            "stopping in a /new pending window must not persist the stale chat"
         );
+
+        // A later prompt title does not end the pending window; only fresh
+        // native Freebuff evidence resolves it.
+        state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .set_terminal_title(Some("Freebuff: follow-up prompt".into()));
+        let snapshot = capture_from_state_with_runtimes(&state, &terminal_runtimes);
+        assert!(snapshot.workspaces[0].tabs[0].panes[&root.raw()]
+            .agent_session
+            .is_none());
 
         // Freebuff state reports are identity-only, so a same-owner hook
         // authority can only come from restored or legacy state. Construct
-        // that existing authority directly to verify the pending-title guard.
+        // that existing authority directly to verify the pending guard.
         let terminal = state.terminals.get_mut(&terminal_id).unwrap();
         terminal.persisted_agent_session = None;
         terminal.hook_authority = Some(crate::terminal::state::HookAuthority {
@@ -1478,24 +1488,26 @@ mod tests {
             state: crate::detect::AgentState::Idle,
             message: None,
             reported_at: std::time::Instant::now(),
-            session_ref: Some(crate::agent_resume::AgentSessionRef::id(chat_id).unwrap()),
+            session_ref: Some(crate::agent_resume::AgentSessionRef::id(old_chat).unwrap()),
         });
         let snapshot = capture_from_state_with_runtimes(&state, &terminal_runtimes);
         assert!(
             snapshot.workspaces[0].tabs[0].panes[&root.raw()]
                 .agent_session
                 .is_none(),
-            "a same-owner reporter must not mask the bare /new pending window"
+            "a same-owner reporter must not mask the pending /new window"
         );
 
-        let runtime = terminal_runtimes.get(&terminal_id).unwrap();
-        runtime.test_process_pty_bytes(b"\x1b]0;Freebuff: follow-up prompt\x07");
+        let _ = state.handle_app_event(crate::events::AppEvent::NativeFreebuffSessionResolved {
+            pane_id: root,
+            session_ref: Some(crate::agent_resume::AgentSessionRef::id(new_chat).unwrap()),
+        });
         let snapshot = capture_from_state_with_runtimes(&state, &terminal_runtimes);
         let session = snapshot.workspaces[0].tabs[0].panes[&root.raw()]
             .agent_session
             .as_ref()
-            .expect("a submitted prompt clears the pending title guard");
-        assert_eq!(session.value, chat_id);
+            .expect("native resolution ends the pending window");
+        assert_eq!(session.value, new_chat);
     }
 
     #[test]
