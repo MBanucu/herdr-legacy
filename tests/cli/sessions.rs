@@ -338,7 +338,7 @@ fn freebuff_integration_commands_run_locally_when_server_is_missing() {
     assert_eq!(integration_install.status.code(), Some(0));
     let reporter = fs::read_to_string(&expected_reporter).unwrap();
     assert!(reporter.contains("// HERDR_INTEGRATION_ID=freebuff"));
-    assert!(reporter.contains("// HERDR_INTEGRATION_VERSION=1"));
+    assert!(reporter.contains("// HERDR_INTEGRATION_VERSION=2"));
 
     let integration_status = Command::new(env!("CARGO_BIN_EXE_herdr"))
         .args(["integration", "status"])
@@ -349,7 +349,7 @@ fn freebuff_integration_commands_run_locally_when_server_is_missing() {
         .unwrap();
     assert_eq!(integration_status.status.code(), Some(0));
     let status_stdout = String::from_utf8_lossy(&integration_status.stdout);
-    assert!(status_stdout.contains("freebuff: current (v1)"));
+    assert!(status_stdout.contains("freebuff: current (v2)"));
 
     let integration_uninstall = Command::new(env!("CARGO_BIN_EXE_herdr"))
         .args(["integration", "uninstall", "freebuff"])
