@@ -47,6 +47,7 @@ const STABLE_UPDATE_MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/MBanucu/herdr/refs/heads/master/distribution/latest.json";
 const PREVIEW_UPDATE_MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/MBanucu/herdr/refs/heads/master/distribution/preview.json";
+const FORK_RELEASE_BASE_URL: &str = "https://github.com/MBanucu/herdr/releases/download";
 const REMOTE_BINARY_ENV_VAR: &str = "HERDR_REMOTE_BINARY";
 const REMOTE_OUTPUT_READY_MARKER: &str = "herdr-remote-output-ready:1";
 const WINDOWS_REMOTE_PATH_MARKER: &str = "herdr-remote-path:1:";
@@ -621,6 +622,8 @@ impl RemoteAssetRef {
 #[derive(Deserialize)]
 struct RemoteUpdateManifest {
     version: String,
+    #[serde(default)]
+    channel: Option<String>,
     protocol: Option<u32>,
     assets: BTreeMap<String, RemoteAssetRef>,
     #[serde(default)]
@@ -713,6 +716,7 @@ struct InstallSource {
     temporary_dir: Option<PathBuf>,
 }
 
+#[derive(Debug)]
 struct RemoteReleaseAsset {
     url: String,
     sha256: Option<String>,
@@ -2751,34 +2755,69 @@ fn preview_assets_for_build<'a>(
     Ok((build.protocol, &build.assets))
 }
 
-fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
-    if crate::build_info::is_preview() {
-        let build_id = crate::build_info::build_id().ok_or_else(|| {
-            io::Error::other("preview client has no build id; set HERDR_REMOTE_BINARY or install Herdr on the remote manually")
-        })?;
-        let manifest_bytes = fetch_remote_manifest(PREVIEW_UPDATE_MANIFEST_URL)?;
-        let manifest: RemotePreviewManifest =
-            serde_json::from_slice(&manifest_bytes).map_err(|err| {
-                io::Error::other(format!("failed to parse preview manifest JSON: {err}"))
-            })?;
-        let (protocol, assets) = preview_assets_for_build(&manifest, build_id)?;
-        if protocol != CURRENT_PROTOCOL {
-            return Err(io::Error::other(format!(
-                "preview manifest has build {build_id} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/herdr or install a matching Herdr on the remote host manually"
-            )));
-        }
-        return assets.get(asset_key).map(remote_asset_info).ok_or_else(|| {
-            io::Error::other(format!(
-                "no {asset_key} binary in the preview manifest for build {build_id}"
-            ))
-        });
+fn fork_release_asset_name(asset_key: &str) -> Option<&'static str> {
+    match asset_key {
+        "linux-x86_64" => Some("herdr-linux-x86_64"),
+        "linux-aarch64" => Some("herdr-linux-aarch64"),
+        "termux-aarch64" => Some("herdr-termux-aarch64"),
+        "windows-x86_64" => Some("herdr-windows-x86_64.zip"),
+        _ => None,
     }
+}
 
-    let current_version = current_version();
-    let manifest_bytes = fetch_remote_manifest(STABLE_UPDATE_MANIFEST_URL)?;
-    let manifest: RemoteUpdateManifest = serde_json::from_slice(&manifest_bytes)
-        .map_err(|err| io::Error::other(format!("failed to parse update manifest JSON: {err}")))?;
-    let release = manifest.release_for_version(&current_version).ok_or_else(|| {
+fn validate_remote_stable_channel(channel: Option<&str>) -> Result<(), String> {
+    match channel {
+        Some("stable") => Ok(()),
+        Some(other) => Err(format!(
+            "invalid stable manifest channel '{other}': expected 'stable'"
+        )),
+        None => Err(
+            "stable channel is not yet published for this fork; release manifest is missing the stable channel marker. Use the preview channel (`herdr channel set preview` then `herdr update`) instead"
+                .into(),
+        ),
+    }
+}
+
+fn validate_fork_release_asset_url(url: &str, asset_key: &str, tag: &str) -> Result<(), String> {
+    let asset_name = fork_release_asset_name(asset_key)
+        .ok_or_else(|| format!("unsupported release asset target: {asset_key}"))?;
+    let expected = format!("{FORK_RELEASE_BASE_URL}/{tag}/{asset_name}");
+    if url != expected {
+        return Err(format!(
+            "release manifest asset URL for {asset_key} must be a fork release URL for {tag}: expected {expected}, got {url}"
+        ));
+    }
+    Ok(())
+}
+
+fn remote_preview_asset(
+    manifest: &RemotePreviewManifest,
+    build_id: &str,
+    asset_key: &str,
+) -> io::Result<RemoteReleaseAsset> {
+    let (protocol, assets) = preview_assets_for_build(manifest, build_id)?;
+    if protocol != CURRENT_PROTOCOL {
+        return Err(io::Error::other(format!(
+            "preview manifest has build {build_id} protocol {protocol}, but this client needs protocol {CURRENT_PROTOCOL}; set {REMOTE_BINARY_ENV_VAR}=target/release/herdr or install a matching Herdr on the remote host manually"
+        )));
+    }
+    let asset = assets.get(asset_key).ok_or_else(|| {
+        io::Error::other(format!(
+            "no {asset_key} binary in the preview manifest for build {build_id}"
+        ))
+    })?;
+    validate_fork_release_asset_url(asset.url(), asset_key, &format!("preview-{build_id}"))
+        .map_err(io::Error::other)?;
+    Ok(remote_asset_info(asset))
+}
+
+fn remote_stable_asset(
+    manifest: &RemoteUpdateManifest,
+    current_version: &str,
+    asset_key: &str,
+) -> io::Result<RemoteReleaseAsset> {
+    validate_remote_stable_channel(manifest.channel.as_deref()).map_err(io::Error::other)?;
+    let release = manifest.release_for_version(current_version).ok_or_else(|| {
         io::Error::other(format!(
             "release manifest does not include herdr {current_version}; build herdr for {} or install it there manually",
             asset_key
@@ -2797,6 +2836,12 @@ fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
         ))
     })?;
     let mut asset = remote_asset_info(asset);
+    validate_fork_release_asset_url(
+        &asset.url,
+        asset_key,
+        &format!("v{}", current_version.trim_start_matches('v')),
+    )
+    .map_err(io::Error::other)?;
     asset.sha256 = asset
         .sha256
         .or_else(|| release.sha256.get(asset_key).cloned());
@@ -2806,6 +2851,26 @@ fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
         )));
     }
     Ok(asset)
+}
+
+fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
+    if crate::build_info::is_preview() {
+        let build_id = crate::build_info::build_id().ok_or_else(|| {
+            io::Error::other("preview client has no build id; set HERDR_REMOTE_BINARY or install Herdr on the remote manually")
+        })?;
+        let manifest_bytes = fetch_remote_manifest(PREVIEW_UPDATE_MANIFEST_URL)?;
+        let manifest: RemotePreviewManifest =
+            serde_json::from_slice(&manifest_bytes).map_err(|err| {
+                io::Error::other(format!("failed to parse preview manifest JSON: {err}"))
+            })?;
+        return remote_preview_asset(&manifest, build_id, asset_key);
+    }
+
+    let current_version = current_version();
+    let manifest_bytes = fetch_remote_manifest(STABLE_UPDATE_MANIFEST_URL)?;
+    let manifest: RemoteUpdateManifest = serde_json::from_slice(&manifest_bytes)
+        .map_err(|err| io::Error::other(format!("failed to parse update manifest JSON: {err}")))?;
+    remote_stable_asset(&manifest, &current_version, asset_key)
 }
 
 fn private_download_dir(asset_key: &str) -> io::Result<PathBuf> {
@@ -6031,7 +6096,7 @@ function Get-Process {
                 "protocol": 12,
                 "assets": {
                     "linux-x86_64": {
-                        "url": "https://example.com/new",
+                        "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-06-06-new/herdr-linux-x86_64",
                         "sha256": "new"
                     }
                 },
@@ -6040,7 +6105,7 @@ function Get-Process {
                         "protocol": 11,
                         "assets": {
                             "linux-x86_64": {
-                                "url": "https://example.com/old",
+                                "url": "https://github.com/MBanucu/herdr/releases/download/preview-2026-06-02-old/herdr-linux-x86_64",
                                 "sha256": "old"
                             }
                         }
@@ -6054,8 +6119,174 @@ function Get-Process {
             preview_assets_for_build(&manifest, "2026-06-02-old").expect("archived build");
         let asset = assets.get("linux-x86_64").expect("asset");
         assert_eq!(protocol, 11);
-        assert_eq!(asset.url(), "https://example.com/old");
+        assert_eq!(
+            asset.url(),
+            "https://github.com/MBanucu/herdr/releases/download/preview-2026-06-02-old/herdr-linux-x86_64"
+        );
         assert_eq!(asset.sha256(), Some("old"));
+    }
+
+    #[test]
+    fn remote_stable_asset_requires_stable_channel_and_fork_url() {
+        let version = "0.9.6";
+        let asset_key = "linux-x86_64";
+        let valid_url =
+            "https://github.com/MBanucu/herdr/releases/download/v0.9.6/herdr-linux-x86_64";
+        let expected_sha = "a".repeat(64);
+        let manifest: RemoteUpdateManifest = serde_json::from_value(serde_json::json!({
+            "version": version,
+            "channel": "stable",
+            "protocol": CURRENT_PROTOCOL,
+            "assets": { (asset_key): valid_url },
+            "sha256": { (asset_key): expected_sha }
+        }))
+        .unwrap();
+        let asset = remote_stable_asset(&manifest, version, asset_key).unwrap();
+        assert_eq!(asset.url, valid_url);
+        assert_eq!(asset.sha256.as_deref(), Some(expected_sha.as_str()));
+
+        let baseline: RemoteUpdateManifest = serde_json::from_value(serde_json::json!({
+            "version": version,
+            "protocol": CURRENT_PROTOCOL,
+            "assets": {
+                (asset_key): "https://github.com/herdrdev/herdr/releases/download/v0.9.6/herdr-linux-x86_64"
+            },
+            "sha256": { (asset_key): expected_sha }
+        }))
+        .unwrap();
+        let err = remote_stable_asset(&baseline, version, asset_key).unwrap_err();
+        assert!(
+            err.to_string().contains("not yet published for this fork"),
+            "{err}"
+        );
+        assert!(err.to_string().contains("preview channel"), "{err}");
+
+        for channel in ["preview", "nightly"] {
+            let wrong_channel: RemoteUpdateManifest = serde_json::from_value(serde_json::json!({
+                "version": version,
+                "channel": channel,
+                "protocol": CURRENT_PROTOCOL,
+                "assets": { (asset_key): valid_url },
+                "sha256": { (asset_key): expected_sha }
+            }))
+            .unwrap();
+            let err = remote_stable_asset(&wrong_channel, version, asset_key).unwrap_err();
+            assert!(
+                err.to_string().contains("invalid stable manifest channel"),
+                "{err}"
+            );
+        }
+
+        let invalid_urls = [
+            "https://github.com/herdrdev/herdr/releases/download/v0.9.6/herdr-linux-x86_64",
+            "https://github.com/other/herdr/releases/download/v0.9.6/herdr-linux-x86_64",
+            "https://example.com/herdr/releases/download/v0.9.6/herdr-linux-x86_64",
+            "https://github.com/MBanucu/herdr/releases/download/v0.9.5/herdr-linux-x86_64",
+            "https://github.com/MBanucu/herdr/releases/download/v0.9.6/herdr-linux-aarch64",
+        ];
+        for url in invalid_urls {
+            let bad_manifest: RemoteUpdateManifest = serde_json::from_value(serde_json::json!({
+                "version": version,
+                "channel": "stable",
+                "protocol": CURRENT_PROTOCOL,
+                "assets": { (asset_key): url },
+                "sha256": { (asset_key): expected_sha }
+            }))
+            .unwrap();
+            let err = remote_stable_asset(&bad_manifest, version, asset_key).unwrap_err();
+            assert!(
+                err.to_string().contains("must be a fork release URL"),
+                "{url}: {err}"
+            );
+        }
+
+        let archived: RemoteUpdateManifest = serde_json::from_value(serde_json::json!({
+            "version": "0.9.7",
+            "channel": "stable",
+            "protocol": CURRENT_PROTOCOL,
+            "assets": {
+                (asset_key): "https://github.com/MBanucu/herdr/releases/download/v0.9.7/herdr-linux-x86_64"
+            },
+            "releases": {
+                (version): {
+                    "assets": { (asset_key): valid_url },
+                    "sha256": { (asset_key): expected_sha }
+                }
+            }
+        }))
+        .unwrap();
+        let archived_asset = remote_stable_asset(&archived, version, asset_key).unwrap();
+        assert_eq!(archived_asset.url, valid_url);
+
+        let err = validate_fork_release_asset_url(
+            "https://github.com/MBanucu/herdr/releases/download/v0.9.6/herdr-macos-aarch64",
+            "macos-aarch64",
+            "v0.9.6",
+        )
+        .unwrap_err();
+        assert!(err.contains("unsupported release asset target"), "{err}");
+    }
+
+    #[test]
+    fn remote_preview_asset_validates_fork_url_for_active_and_archived_builds() {
+        let old_bid = "2026-06-02-old";
+        let new_bid = "2026-06-06-new";
+        let old_url = format!(
+            "https://github.com/MBanucu/herdr/releases/download/preview-{old_bid}/herdr-linux-x86_64"
+        );
+        let new_url = format!(
+            "https://github.com/MBanucu/herdr/releases/download/preview-{new_bid}/herdr-linux-x86_64"
+        );
+        let manifest: RemotePreviewManifest = serde_json::from_value(serde_json::json!({
+            "build_id": new_bid,
+            "protocol": CURRENT_PROTOCOL,
+            "assets": {
+                "linux-x86_64": { "url": new_url, "sha256": "new" }
+            },
+            "builds": {
+                old_bid: {
+                    "protocol": CURRENT_PROTOCOL,
+                    "assets": {
+                        "linux-x86_64": { "url": old_url, "sha256": "old" }
+                    }
+                }
+            }
+        }))
+        .unwrap();
+
+        let current = remote_preview_asset(&manifest, new_bid, "linux-x86_64").unwrap();
+        assert_eq!(current.url, new_url);
+        assert_eq!(current.sha256.as_deref(), Some("new"));
+        let archived = remote_preview_asset(&manifest, old_bid, "linux-x86_64").unwrap();
+        assert_eq!(archived.url, old_url);
+        assert_eq!(archived.sha256.as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn remote_preview_asset_rejects_non_fork_origin_tag_and_name() {
+        let build_id = "2026-06-06-new";
+        let invalid_urls = [
+            "https://github.com/herdrdev/herdr/releases/download/preview-2026-06-06-new/herdr-linux-x86_64",
+            "https://github.com/other/herdr/releases/download/preview-2026-06-06-new/herdr-linux-x86_64",
+            "https://example.com/herdr/releases/download/preview-2026-06-06-new/herdr-linux-x86_64",
+            "https://github.com/MBanucu/herdr/releases/download/preview-other-build/herdr-linux-x86_64",
+            "https://github.com/MBanucu/herdr/releases/download/preview-2026-06-06-new/herdr-linux-aarch64",
+        ];
+        for url in invalid_urls {
+            let manifest: RemotePreviewManifest = serde_json::from_value(serde_json::json!({
+                "build_id": build_id,
+                "protocol": CURRENT_PROTOCOL,
+                "assets": {
+                    "linux-x86_64": { "url": url, "sha256": "new" }
+                }
+            }))
+            .unwrap();
+            let err = remote_preview_asset(&manifest, build_id, "linux-x86_64").unwrap_err();
+            assert!(
+                err.to_string().contains("must be a fork release URL"),
+                "{url}: {err}"
+            );
+        }
     }
 
     #[test]
