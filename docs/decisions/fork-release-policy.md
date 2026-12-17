@@ -15,7 +15,7 @@ objects.
 
 | Channel | Manifest | Release origin | Release type | Supported targets |
 | --- | --- | --- | --- | --- |
-| Stable | `distribution/latest.json` | Fork `v*` tag (first fork stable replaces the upstream baseline) | Immutable GitHub release | `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `termux-aarch64` |
+| Stable | `distribution/latest.json` | Fork `v*` tag (first fork stable replaces the upstream baseline; baseline is rejected on stable) | Immutable GitHub release | `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `termux-aarch64` |
 | Preview | `distribution/preview.json` | Fork `preview-*` tag | Immutable GitHub prerelease | `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `termux-aarch64` |
 
 Fork-owned manifest endpoints:
@@ -55,15 +55,28 @@ fork-profile and CI-matrix change, not a manifest-schema change.
 | Fork `preview-*` / `v*` tags, releases, asset digests | Fork | Immutable; append-only history |
 | Fork asset profile and validation | Fork | Defined in `scripts/fork_release_profile.py`; keep upstream schema/provenance |
 | `src/update.rs`, `src/remote/attach.rs` manifest URLs | Fork build identity | Fork builds fetch fork-owned manifests, not upstream `herdr.dev` |
-| `distribution/install.sh`, Windows installer defaults | Fork | Stable default resolves the fork stable manifest; preview is explicit via `HERDR_CHANNEL=preview` / `--channel preview` |
+| `distribution/install.sh`, Windows installer defaults | Fork | Stable default requires a fork-origin stable manifest with `channel: "stable"` and rejects the imported upstream baseline with preview guidance; preview is explicit via `HERDR_CHANNEL=preview` / `--channel preview` |
 | Termux update behavior | Fork Android policy | Out-of-band only; in-app self-update and background checks stay disabled |
 
-Current manifest state: `distribution/latest.json` remains an unmodified
-imported upstream `0.9.5` baseline with upstream URLs/checksums only until the
-first fork stable release replaces it. It must not gain fork-only targets,
-preview URLs, or fork version claims. `distribution/preview.json` is generated
-from published fork preview releases; old non-immutable or incomplete legacy
-previews are not active builds.
+Current manifest state: `distribution/latest.json` is an unmodified imported
+upstream `herdrdev/herdr` `0.9.5` baseline with upstream URLs/checksums only and
+no `channel` marker until the first fork stable release replaces it. It must not
+gain fork-only targets, preview URLs, fork version claims, or a hand-added
+channel marker. `distribution/preview.json` is generated from published fork
+preview releases; old non-immutable or incomplete legacy previews are not
+active builds.
+
+Until the first fork stable release, fork installers (`install.sh`,
+`install.ps1`), self-update (`herdr update`), and remote provisioning reject the
+imported upstream baseline on the stable channel and require an active fork
+stable manifest with `channel: "stable"`. While blocked, use the preview channel
+with `HERDR_CHANNEL=preview`, `--channel preview`, or
+`herdr channel set preview`; Termux has fork assets only on preview until the
+first fork stable release. The first fork stable release, published through the
+existing preview -> stable promotion pipeline, replaces the baseline with a
+generated fork-origin manifest containing `linux-x86_64`, `linux-aarch64`,
+`windows-x86_64`, `termux-aarch64`, and `channel: "stable"`. Manifests are never
+hand-edited.
 
 ## Update behavior and user-facing channel guidance
 
@@ -79,15 +92,21 @@ herdr channel set stable      # return a direct install to fork stable
 herdr update                  # update from the selected fork channel
 ```
 
-- Stable is the default for new direct installs. Preview is opt-in and may
-  regress; select it at install time with `HERDR_CHANNEL=preview` or
-  `--channel preview`, or later with `herdr channel set preview`.
+- Stable is the default for new direct installs, but until the first fork stable
+  release replaces the imported upstream baseline, fork builds and remote
+  provisioning reject upstream-origin stable manifests and require `channel:
+  "stable"`. While stable is blocked, use preview with `HERDR_CHANNEL=preview`,
+  `--channel preview`, or `herdr channel set preview`; `herdr channel set stable`
+  reports the same preview guidance until the first fork stable release.
+- Preview is opt-in and may regress; select it at install time with
+  `HERDR_CHANNEL=preview` or `--channel preview`, or later with
+  `herdr channel set preview`.
 - Preview builds default to the preview update channel on every platform when
   config does not override `[update].channel`, so a directly installed preview
   stays on preview until it is switched back deliberately.
 - `herdr update`, background update checks, and remote server provisioning use
-  the fork manifests. They must not update a fork binary from upstream
-  `herdr.dev` manifests.
+  the fork manifests and validate fork-origin asset URLs. They must not update a
+  fork binary from upstream `herdr.dev` manifests.
 - Package-manager installs stay package-manager managed. The fork does not own
   Homebrew, mise, or Nix channels.
 - After updating, restart the session to adopt server-side changes; compatible
@@ -105,14 +124,20 @@ manifest key in both channels, but updates are always out-of-band:
 - Background update checks are disabled.
 - `herdr channel set` prints that guidance and does not install or switch a
   binary.
-- Stable installs use the fork installer (default channel, resolving
-  `distribution/latest.json`) or a manually downloaded `v*` asset verified
-  against `sha256.termux-aarch64`.
+- Until the first fork stable release, stable installs are blocked: the
+  imported upstream baseline has no `channel: "stable"` marker or fork
+  `termux-aarch64` asset, and the installer rejects it with preview guidance.
+  Termux has fork assets only on preview until the first fork stable release.
 - Preview installs use the same installer with explicit `HERDR_CHANNEL=preview`
   or `--channel preview`, resolving `distribution/preview.json` and verifying
   `assets.termux-aarch64.sha256`; a manually downloaded verified preview asset
-  remains an alternative. To return to stable, rerun the installer with the
-  default stable channel. The installer never switches channels implicitly.
+  remains an alternative. The installer never switches channels implicitly.
+- After the first fork stable release, stable installs use the fork installer
+  (default channel, resolving the generated fork-origin
+  `distribution/latest.json` with `channel: "stable"`) or a manually downloaded
+  `v*` asset verified against `sha256.termux-aarch64`. To return to stable after
+  the first fork stable release, rerun the installer with the default stable
+  channel.
 - Preview builds carry preview identity (`-preview.<build_id>`) through the
   Termux workflow inputs, so Termux preview binaries report their preview build
   in `herdr --version`.
@@ -129,15 +154,21 @@ and the staged [Android and Termux guide](../next/website/src/content/docs/andro
 
 `distribution/install.sh` defaults to the stable channel and resolves the fork
 stable manifest; `HERDR_CHANNEL=preview` or `--channel preview` selects
-`distribution/preview.json`. It parses both canonical schemas (stable flat
-string assets with top-level `sha256`; preview asset objects with `url` +
-`sha256`), reads only top-level `assets`, validates any manifest `channel`
-field, and fails on channel/schema mismatch. `HERDR_MANIFEST_URL` is a
-transport/test override, not a channel switch. Fork-distributed Windows
-installers use the same explicit `-Channel`/`HERDR_CHANNEL` selection and
-schema validation. Invalid channels or arguments and manifest mismatches fail
-without replacing an existing binary, and no installer silently switches
-channels.
+`distribution/preview.json`. Stable requires a fork-origin manifest with
+`channel: "stable"`; until the first fork stable release replaces the imported
+upstream baseline, stable installs fail before download with preview guidance.
+For the selected stable or preview asset, the installer validates the URL
+against fork repo `MBanucu/herdr`, channel tag (`v<version>` or
+`preview-<build_id>`), and expected asset name, rejecting upstream or other
+origins, unexpected tags, unsupported targets, and missing or invalid checksums.
+It parses both canonical schemas (stable flat string assets with top-level
+`sha256`; preview asset objects with `url` + `sha256`), reads only top-level
+`assets`, validates manifest channels, and fails on channel/schema mismatch.
+`HERDR_MANIFEST_URL` is a transport/test override, not a channel switch.
+Fork-distributed Windows installers use the same explicit
+`-Channel`/`HERDR_CHANNEL` selection, fork-origin validation, and schema
+validation. Invalid channels or arguments and manifest mismatches fail without
+replacing an existing binary, and no installer silently switches channels.
 
 Explicit preview installs:
 
@@ -403,8 +434,9 @@ delete, retag, overwrite, or move a published release, and never force-push
   incident review and publish a new preview from the corrected commit.
 - **Bad preview:** do not rewrite the preview tag or release. Publish a new
   preview from a corrected commit (`just preview <ref>`); the manifest keeps the
-  previous builds archived, and users can return to stable. Termux users must
-  replace the binary out-of-band.
+  previous builds archived. After the first fork stable release, users can
+  return to stable; before it, stable is blocked, so users must move to a
+  corrected preview. Termux users must replace the binary out-of-band.
 - **Bad stable:** do not reuse the version, tag, or assets. Fix the source,
   publish a new preview, and promote a new higher patch stable through the normal
   checklist. Publish complete release notes identifying the issue.

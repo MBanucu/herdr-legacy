@@ -19,7 +19,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://herdr.dev/install.ps1 | iex"
 curl.exe -fsSLo install.cmd https://herdr.dev/install.cmd && install.cmd && del install.cmd
 ```
 
-Windows ビルドは安定版とプレビューの両方のアップデートチャンネルで提供されます。新規インストールはデフォルトで安定版を使い、通常の利用には安定版を推奨します。プレビューインストールはインストール時に `-Channel preview` または `HERDR_CHANNEL=preview` で明示的に選択し、プレビュービルドは全プラットフォームでプレビューアップデートチャンネルがデフォルトになるため、既存のプレビューインストールは `herdr channel set stable` を実行するまでプレビューに残ります。古いプレビュービルドでこのコマンドが拒否される場合は、プレビューのまま一度 `herdr update` を実行してから再試行してください。プレビューでは `master` からの新しく検証の少ない修正を受け取れますが、リグレッションが起きる可能性があります。そのトレードオフを望む場合に限りオプトインしてください。
+Windows ビルドは安定版とプレビューの両方のアップデートチャンネルを使いますが、fork の安定版は最初の fork 安定版リリースが `distribution/latest.json` のインポート済み上流 `0.9.5` ベースラインを置き換えるまでゲートされています。それまでは fork のインストーラーと `herdr update` が上流由来の安定版マニフェストを拒否し、`channel: "stable"` を要求します。`-Channel preview`、`HERDR_CHANNEL=preview`、または `herdr channel set preview` でプレビューを使ってください。新規インストールはデフォルトで安定版を使い、安定版が公開された後は通常の利用に安定版を推奨します。プレビューインストールはインストール時に `-Channel preview` または `HERDR_CHANNEL=preview` で明示的に選択し、プレビュービルドは全プラットフォームでプレビューアップデートチャンネルがデフォルトになるため、既存のプレビューインストールは `herdr channel set stable` を実行するまでプレビューに残ります。古いプレビュービルドでこのコマンドが拒否される場合は、プレビューのまま一度 `herdr update` を実行してから再試行してください。プレビューでは `master` からの新しく検証の少ない修正を受け取れますが、リグレッションが起きる可能性があります。そのトレードオフを望む場合に限りオプトインしてください。最初の fork 安定版リリースは preview -> stable プロモーションで生成され、ベースラインを `channel: "stable"` を持つ fork 由来の 4 アセットマニフェストに置き換えます。マニフェストは手で編集しません。
 
 インストーラーはリリースを `%USERPROFILE%\.herdr\packages\standalone\releases` に保存し、有効なバージョン付きリリースディレクトリを PATH に追加し、`%LOCALAPPDATA%\Programs\Herdr\bin` を安定した互換エイリアスとして維持します。また、実行中のプロセスがアップデートを妨げないよう少数の古いリリースを保持します。
 

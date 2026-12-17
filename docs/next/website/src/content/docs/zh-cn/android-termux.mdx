@@ -36,7 +36,7 @@ pkg install curl gawk coreutils
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
-安装器默认使用稳定通道。要在 Termux 上显式安装预览通道，请设置 `HERDR_CHANNEL=preview` 或传入 `--channel preview`：
+安装器默认使用稳定通道，但在第一版 fork 稳定发布替换导入的上游 `0.9.5` 基线之前，稳定清单会被拒绝，且 Termux 仅在预览通道提供 fork 产物。要在 Termux 上显式安装预览通道，请设置 `HERDR_CHANNEL=preview` 或传入 `--channel preview`：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh \
@@ -45,7 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/i
   | sh -s -- --channel preview
 ```
 
-安装器会校验所选清单的通道和结构，预览版校验 `assets.termux-aarch64.sha256`，稳定版校验 `sha256.termux-aarch64`，并且绝不会隐式切换通道。`HERDR_MANIFEST_URL` 仅用于覆盖传输地址。预览二进制文件通过 `herdr --version` 报告 `<base_version>-preview.<build_id>`。
+安装器会校验所选清单的通道和结构，在稳定路径上要求 `channel: "stable"` 和 fork 来源的 `v*` URL，并以预览指引拒绝导入的上游基线；预览版校验 `assets.termux-aarch64.sha256`，稳定版校验 `sha256.termux-aarch64`，并且绝不会隐式切换通道。`HERDR_MANIFEST_URL` 仅用于覆盖传输地址。预览二进制文件通过 `herdr --version` 报告 `<base_version>-preview.<build_id>`。
 
 在 Termux 上，默认安装目录是已在 `PATH` 中的 `$PREFIX/bin`。如需安装到其他位置，请设置 `HERDR_INSTALL_DIR`，例如：
 
@@ -68,7 +68,7 @@ herdr --version
 
 ### 手动安装发布产物
 
-fork 发布在两个通道中都会发布 `herdr-termux-aarch64`，不存在单独的 `termux-*` 标签发布。稳定版请从 `distribution/latest.json` 列出的 `v*` 发布下载，预览版请从 `distribution/preview.json` 选中的 `preview-*` 发布下载。运行前请使用对应清单中的 SHA-256 进行校验：
+第一版 fork 稳定发布之后，fork 发布会在两个通道中发布 `herdr-termux-aarch64`；在此之前，Termux 仅在预览通道提供 fork 产物，稳定通道处于阻塞状态。不存在单独的 `termux-*` 标签发布。请从 `distribution/preview.json` 选中的 `preview-*` 发布下载预览产物；第一版 fork 稳定发布之后，请从带有 `channel: "stable"` 的 `distribution/latest.json` 列出的 `v*` 发布下载稳定产物。运行前请使用对应清单中的 SHA-256 进行校验：
 
 ```bash
 release_url=https://github.com/MBanucu/herdr/releases/download/<release-tag>/herdr-termux-aarch64
@@ -80,7 +80,7 @@ mv "$asset" "$PREFIX/bin/herdr"
 herdr --version
 ```
 
-稳定版清单将 URL 存放在 `assets.termux-aarch64`，将摘要存放在 `sha256.termux-aarch64`。预览版清单将选定 `preview-*` 发布的地址和摘要存放在 `assets.termux-aarch64.url` 和 `assets.termux-aarch64.sha256`。安装器默认选择稳定版，仅在显式请求 `HERDR_CHANNEL=preview` 或 `--channel preview` 时解析预览版；手动替换产物仍可作为后备方式。使用 `herdr channel set` 切换通道不会安装或切换 Termux 二进制文件。
+第一版 fork 稳定发布替换导入的上游基线后，稳定版清单将 URL 存放在 `assets.termux-aarch64`，将摘要存放在 `sha256.termux-aarch64`。预览版清单将选定 `preview-*` 发布的地址和摘要存放在 `assets.termux-aarch64.url` 和 `assets.termux-aarch64.sha256`。安装器默认选择稳定版，但在导入的上游基线仍然存在期间会以预览指引拒绝稳定版；请显式请求 `HERDR_CHANNEL=preview` 或 `--channel preview` 解析预览版，手动替换预览产物仍可作为后备方式。第一版 fork 稳定发布之后，稳定版安装需要 `channel: "stable"` 和 fork 来源 URL。使用 `herdr channel set` 切换通道不会安装或切换 Termux 二进制文件。
 
 ## 从源码构建
 
@@ -160,7 +160,7 @@ self-update is disabled for Android/Termux builds; update with the install scrip
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/master/distribution/install.sh | sh
 ```
 
-要在 Termux 上切换稳定版与预览版，请使用所需通道（预览版使用 `HERDR_CHANNEL=preview` 或 `--channel preview`，稳定版使用默认通道）重新运行安装器，或按上面的手动步骤使用已校验的产物替换二进制文件，然后重启会话。安装器绝不会隐式切换通道。
+要在 Termux 上使用预览版，请使用 `HERDR_CHANNEL=preview` 或 `--channel preview` 重新运行安装器，或按上面的手动步骤使用已校验的预览产物替换二进制文件，然后重启会话。在导入的上游基线仍然存在期间，默认稳定通道会收到预览指引并被拒绝，Termux 仅在预览通道提供 fork 产物。第一版 fork 稳定发布之后，可以使用包括默认稳定通道在内的所需通道重新运行安装器，在稳定版与预览版之间切换。安装器绝不会隐式切换通道。
 
 安装器会替换 `herdr` 二进制文件。要使用新二进制文件，请重启正在运行的会话：用 `herdr server stop` 停止，命名会话使用 `herdr session stop <name>`，然后再次启动 `herdr`。停止服务器会结束窗格进程；保存的布局和符合条件的智能体会话会在下次启动时恢复。
 

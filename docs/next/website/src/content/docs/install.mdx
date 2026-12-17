@@ -25,7 +25,7 @@ If endpoint security blocks that fileless PowerShell command, open Command Promp
 curl.exe -fsSLo install.cmd https://herdr.dev/install.cmd && install.cmd && del install.cmd
 ```
 
-To install a fork preview build explicitly, set `HERDR_CHANNEL=preview` or pass `--channel preview`:
+The fork's stable channel is gated until the first fork stable release replaces the imported upstream `0.9.5` baseline in `distribution/latest.json`. Until then, fork installers, `herdr update`, and remote provisioning reject upstream-origin stable manifests and require `channel: "stable"`. Use the fork preview channel by setting `HERDR_CHANNEL=preview` or passing `--channel preview`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/refs/heads/master/distribution/install.sh \
@@ -34,9 +34,9 @@ curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/refs/heads/master/dis
   | sh -s -- --channel preview
 ```
 
-On Windows, set `HERDR_CHANNEL=preview` or pass `-Channel preview` to `install.ps1`. The installer defaults to stable, validates the selected manifest channel and schema, and never switches channels implicitly. `HERDR_MANIFEST_URL` only overrides the manifest transport and does not select a channel.
+On Windows, set `HERDR_CHANNEL=preview` or pass `-Channel preview` to `install.ps1`. The installer defaults to stable, accepts a stable manifest only when it declares `channel: "stable"` with fork-origin assets, rejects the imported upstream baseline with preview guidance, and never switches channels implicitly. `HERDR_MANIFEST_URL` only overrides the manifest transport and does not select a channel.
 
-The installer downloads the release binary for your platform and places it on your PATH. New direct installs use the stable update channel by default. Preview installs are explicit, and preview builds default to the preview update channel on all platforms, so they stay on preview until you switch them with `herdr channel set stable`. On Windows, PATH points to the active versioned release directory; the installer also updates the `current` and stable `bin` compatibility aliases, so updates do not need to overwrite a running `herdr.exe`.
+The installer downloads the release binary for your platform and places it on your PATH. New direct installs default to the stable update channel once the first fork stable release exists; while the imported upstream baseline remains, use preview. Preview installs are explicit, and preview builds default to the preview update channel on all platforms, so they stay on preview until you switch them with `herdr channel set stable`. Termux has fork assets only on preview until the first fork stable release. The first fork stable release is generated through preview -> stable promotion and replaces the baseline with a fork-origin four-asset manifest carrying `channel: "stable"`; manifests are never hand-edited. On Windows, PATH points to the active versioned release directory; the installer also updates the `current` and stable `bin` compatibility aliases, so updates do not need to overwrite a running `herdr.exe`.
 
 ## Install with Homebrew
 
@@ -132,13 +132,13 @@ herdr update
 
 Use `herdr update` only for installs managed by Herdr's own installer. Update Homebrew, mise, and Nix installs through those package managers instead.
 
-Direct installs on Linux, macOS, and Windows use the stable update channel by default. Preview builds default to the preview update channel on every platform unless `[update].channel` overrides it in config. You can install preview directly with `HERDR_CHANNEL=preview` or `--channel preview` as shown above, or opt in from an existing install with:
+Direct installs on Linux, macOS, and Windows default to the stable update channel, but until the first fork stable release replaces the imported upstream baseline, `herdr update`, `herdr channel set stable`, and remote provisioning reject upstream-origin stable manifests with preview guidance. Use preview while blocked; preview builds default to the preview update channel on every platform unless `[update].channel` overrides it in config. You can install preview directly with `HERDR_CHANNEL=preview` or `--channel preview` as shown above, or opt in from an existing install with:
 
 ```bash
 herdr channel set preview
 ```
 
-Switch a direct install back to stable the same way:
+After the first fork stable release, switch a direct install back to stable the same way:
 
 ```bash
 herdr channel set stable
@@ -150,7 +150,7 @@ Preview builds are regularly published GitHub prereleases from the current devel
 
 The preview channel also installs stable releases when their version is higher than the latest preview's base version. It stays configured for preview, so a later preview based on that stable release becomes available automatically. Update checks do not offer releases based on an older version than the installed binary.
 
-Stable is the recommended channel for normal Windows use. Preview receives fixes sooner but can regress, so opt in only when you want that tradeoff. Preview builds default to preview on every platform, so existing preview installs remain on preview until you switch them explicitly. If an older preview build rejects `herdr channel set stable`, run `herdr update` once on preview, then retry the channel switch.
+Stable is the recommended channel for normal Windows use once the first fork stable release is published. Preview receives fixes sooner but can regress, so opt in only when you want that tradeoff. Preview builds default to preview on every platform, so existing preview installs remain on preview until you switch them explicitly. If an older preview build rejects `herdr channel set stable`, run `herdr update` once on preview, then retry the channel switch.
 
 By default, `herdr update` installs the new binary and leaves endpoint-generation-1 servers and their pane processes running. Start Herdr again to reconnect with the updated client. Client-only changes work immediately. A new server-side action stays unavailable until that server is updated and restarted; the client shows a notice instead of disconnecting. Servers from before endpoint generation 1 need one final stop during update.
 
@@ -168,7 +168,7 @@ Live handoff does not apply to Homebrew, mise, or Nix package-manager updates. F
 
 ## Android and Termux
 
-Native Termux on Android is supported on aarch64 through the fork-owned Termux build. The Termux installer flow requires `curl`, `awk`, and a SHA-256 tool, and self-update is disabled on that target. Select the preview channel explicitly with `HERDR_CHANNEL=preview` or `--channel preview`; the installer resolves the selected manifest and never switches channels implicitly. See [Android and Termux](/docs/android-termux/) for supported environments, install and update steps, build requirements, limitations, and verification.
+Native Termux on Android is supported on aarch64 through the fork-owned Termux build. The Termux installer flow requires `curl`, `awk`, and a SHA-256 tool, and self-update is disabled on that target. Until the first fork stable release replaces the imported upstream baseline, stable is blocked and Termux has fork assets only on preview. Select the preview channel explicitly with `HERDR_CHANNEL=preview` or `--channel preview`; the installer resolves the selected manifest, enforces fork-origin stable channel gating, and never switches channels implicitly. See [Android and Termux](/docs/android-termux/) for supported environments, install and update steps, build requirements, limitations, and verification.
 
 ## Requirements
 

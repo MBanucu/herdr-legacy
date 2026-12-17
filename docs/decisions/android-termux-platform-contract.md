@@ -149,7 +149,7 @@ here.
 | `.github/workflows/preview.yml` and `.github/workflows/release.yml` | Add Termux build job, artifact packaging, optional `herdr-termux-aarch64` asset/manifest wiring. | CI/release support. | Keep; release CI owns generated preview/manifest output. |
 | `distribution/install.sh` | Detects Linux+`uname -o = Android` as `termux`; rejects non-aarch64; requires `termux-aarch64` manifest URL/SHA-256; default install dir `$HOME/.local/bin`. | Installer platform policy. | Keep; #71 documents install/upgrade/uninstall and aligns with update message. |
 | `scripts/changelog.py`, `scripts/release.py`, `scripts/test_changelog.py`, `scripts/test_unix_installer.py` | Optional `termux-aarch64` asset target/name, release asset validation, manifest parsing tests, and installer Termux tests. | Release/manifest/installer support. | Keep; update with release/installer changes; `termux-aarch64` remains optional in manifest schema. |
-| `distribution/latest.json` | Generated manifest currently includes a `termux-aarch64` asset/checksum. | Generated release output. | Do not hand-edit; release workflow owns it. |
+| `distribution/latest.json` | Imported upstream `0.9.5` baseline has no fork `termux-aarch64` asset/checksum and is rejected on stable; the first generated fork stable manifest must include `termux-aarch64` and `channel: "stable"`. | Generated release output. | Do not hand-edit; stable stays blocked and Termux uses only preview fork assets until the first fork stable release. |
 | `src/detect/mod.rs` Freebuff glibc-loader test fixtures | Synthetic test strings use Termux loader and config paths. | Test data, not an Android branch. | Keep as generic loader detection coverage; no platform move required. |
 
 ## Follow-up implementation plan
