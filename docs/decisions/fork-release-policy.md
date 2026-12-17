@@ -96,8 +96,10 @@ herdr update                  # update from the selected fork channel
   release replaces the imported upstream baseline, fork builds and remote
   provisioning reject upstream-origin stable manifests and require `channel:
   "stable"`. While stable is blocked, use preview with `HERDR_CHANNEL=preview`,
-  `--channel preview`, or `herdr channel set preview`; `herdr channel set stable`
-  reports the same preview guidance until the first fork stable release.
+  `--channel preview`, or `herdr channel set preview`. On direct installs, self-update
+  runs during `herdr update` and after `herdr channel set stable` writes config,
+  surfacing the stable-unavailable preview guidance. On Termux, `herdr channel set`
+  continues to print the out-of-band update guidance instead of attempting self-update.
 - Preview is opt-in and may regress; select it at install time with
   `HERDR_CHANNEL=preview` or `--channel preview`, or later with
   `herdr channel set preview`.

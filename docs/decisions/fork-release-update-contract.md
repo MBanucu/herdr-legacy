@@ -131,8 +131,10 @@ in #74; the current baseline is an unmodified imported upstream `0.9.5` entry.
   exits before network or channel work with
   `self-update is disabled for Android/Termux builds; update with the install script or package manager`;
   background update checks are disabled; changing the configured channel does
-  not install or switch binaries. Update by rerunning the fork installer or by
-  manual asset replacement. Until the first fork stable release, Termux has fork
+  not install or switch binaries, and `herdr channel set` prints the out-of-band
+  update guidance rather than attempting self-update. Update by rerunning the
+  fork installer or by manual asset replacement. Until the first fork stable
+  release, Termux has fork
   assets only on preview, so stable installs are rejected with preview guidance;
   use `HERDR_CHANNEL=preview` or `--channel preview`.
 - **Installers:** `install.sh` defaults to stable and reads
