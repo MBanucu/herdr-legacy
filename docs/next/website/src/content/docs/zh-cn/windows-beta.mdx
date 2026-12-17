@@ -19,7 +19,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://herdr.dev/install.ps1 | iex"
 curl.exe -fsSLo install.cmd https://herdr.dev/install.cmd && install.cmd && del install.cmd
 ```
 
-Windows 构建同时通过稳定版和预览版更新通道提供。新安装默认使用稳定版,常规使用也建议选择稳定版。预览安装需在安装时通过 `-Channel preview` 或 `HERDR_CHANNEL=preview` 显式选择；预览构建在所有平台上默认使用预览更新通道，因此现有预览安装会继续留在预览通道，直到你运行 `herdr channel set stable`。如果旧预览构建拒绝该命令,请先在预览通道运行一次 `herdr update`,再重试。预览版会提供来自 `master` 的更新、测试较少的修复,也可能出现回归;只有在接受这一取舍时,才应主动启用。
+Windows 构建使用稳定版和预览版更新通道，但 fork 稳定通道在第一版 fork 稳定发布替换 `distribution/latest.json` 中导入的上游 `0.9.5` 基线之前处于门控状态。在此之前，fork 安装器和 `herdr update` 会拒绝上游来源的稳定清单并要求 `channel: "stable"`；请使用 `-Channel preview`、`HERDR_CHANNEL=preview` 或 `herdr channel set preview` 选择预览。新安装默认使用稳定版，稳定版发布后建议常规使用选择稳定版。预览安装需在安装时通过 `-Channel preview` 或 `HERDR_CHANNEL=preview` 显式选择；预览构建在所有平台上默认使用预览更新通道，因此现有预览安装会继续留在预览通道，直到你运行 `herdr channel set stable`。如果旧预览构建拒绝该命令,请先在预览通道运行一次 `herdr update`,再重试。预览版会提供来自 `master` 的更新、测试较少的修复,也可能出现回归;只有在接受这一取舍时,才应主动启用。第一版 fork 稳定发布通过 preview -> stable 晋升生成，并用带有 `channel: "stable"` 的 fork 来源四产物清单替换基线；清单绝不手动编辑。
 
 安装器将发布版本保存在 `%USERPROFILE%\.herdr\packages\standalone\releases` 下,把当前带版本号的发布目录加入 PATH,将 `%LOCALAPPDATA%\Programs\Herdr\bin` 保留为稳定的兼容别名,并保留少量旧版本,以免运行中的进程阻塞更新。
 

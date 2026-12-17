@@ -25,7 +25,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://herdr.dev/install.ps1 | iex"
 curl.exe -fsSLo install.cmd https://herdr.dev/install.cmd && install.cmd && del install.cmd
 ```
 
-要显式安装 fork 预览构建，请设置 `HERDR_CHANNEL=preview` 或传入 `--channel preview`：
+fork 的稳定通道在第一版 fork 稳定发布替换导入的上游 `0.9.5` 基线之前处于门控状态。在此之前，fork 安装器、`herdr update` 和远程配置会拒绝上游来源的稳定清单，并要求 `channel: "stable"`。要显式安装 fork 预览构建，请设置 `HERDR_CHANNEL=preview` 或传入 `--channel preview`：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/refs/heads/master/distribution/install.sh \
@@ -34,9 +34,9 @@ curl -fsSL https://raw.githubusercontent.com/MBanucu/herdr/refs/heads/master/dis
   | sh -s -- --channel preview
 ```
 
-在 Windows 上，设置 `HERDR_CHANNEL=preview` 或向 `install.ps1` 传入 `-Channel preview`。安装器默认使用稳定版，校验所选清单的通道和结构，并且绝不会隐式切换通道。`HERDR_MANIFEST_URL` 仅覆盖清单传输地址，不会选择通道。
+在 Windows 上，设置 `HERDR_CHANNEL=preview` 或向 `install.ps1` 传入 `-Channel preview`。安装器默认使用稳定版，仅在稳定清单声明 `channel: "stable"` 且使用 fork 来源产物时接受该清单，并以预览指引拒绝导入的上游基线，且绝不会隐式切换通道。`HERDR_MANIFEST_URL` 仅覆盖清单传输地址，不会选择通道。
 
-安装器会下载适合你平台的发布二进制文件并放到 PATH 上。新的直接安装默认使用稳定更新通道。预览安装必须显式选择，且预览构建在所有平台上默认使用预览更新通道，因此会留在预览通道直到你运行 `herdr channel set stable`。在 Windows 上,PATH 指向当前带版本号的发布目录;安装器还会更新 `current` 和稳定的 `bin` 兼容别名,因此更新时不需要覆盖正在运行的 `herdr.exe`。
+安装器会下载适合你平台的发布二进制文件并放到 PATH 上。第一版 fork 稳定发布出现后，新的直接安装默认使用稳定更新通道；在导入的上游基线仍然存在期间，请使用预览通道。预览安装必须显式选择，且预览构建在所有平台上默认使用预览更新通道，因此会留在预览通道直到你运行 `herdr channel set stable`。在第一版 fork 稳定发布之前，Termux 仅在预览通道提供 fork 产物。第一版 fork 稳定发布通过 preview -> stable 晋升生成，并用带有 `channel: "stable"` 的 fork 来源四产物清单替换基线；清单绝不手动编辑。在 Windows 上,PATH 指向当前带版本号的发布目录;安装器还会更新 `current` 和稳定的 `bin` 兼容别名,因此更新时不需要覆盖正在运行的 `herdr.exe`。
 
 ## 用 Homebrew 安装
 
@@ -132,13 +132,13 @@ herdr update
 
 `herdr update` 适用于由 Herdr 自带安装器管理的安装。Homebrew、mise 和 Nix 安装请改用那些包管理器更新。
 
-Linux、macOS 和 Windows 的直接安装默认使用稳定更新通道。除非配置中覆盖 `[update].channel`，否则预览构建在所有平台上默认使用预览更新通道。你可以像上面那样用 `HERDR_CHANNEL=preview` 或 `--channel preview` 直接安装预览版，也可以在现有安装上设置通道:
+Linux、macOS 和 Windows 的直接安装默认使用稳定更新通道，但在第一版 fork 稳定发布替换导入的上游基线之前，`herdr update`、`herdr channel set stable` 和远程配置会以预览指引拒绝上游来源的稳定清单。在受阻期间请使用预览；除非配置中覆盖 `[update].channel`，否则预览构建在所有平台上默认使用预览更新通道。你可以像上面那样用 `HERDR_CHANNEL=preview` 或 `--channel preview` 直接安装预览版，也可以在现有安装上设置通道:
 
 ```bash
 herdr channel set preview
 ```
 
-用同样的方式把直接安装切回稳定版:
+第一版 fork 稳定发布之后,可用同样的方式把直接安装切回稳定版:
 
 ```bash
 herdr channel set stable
@@ -150,7 +150,7 @@ herdr channel set stable
 
 当稳定版的版本号高于最新预览构建的基础版本时,预览通道也会安装该稳定版。通道设置仍保留为预览,因此之后基于该稳定版发布的预览构建会自动成为更新候选。更新检查不会提供基于比已安装二进制文件更旧版本的发布。
 
-Windows 的常规使用建议选择稳定版。预览版能更早获得修复,但可能出现回归,因此只有在接受这一取舍时才应主动启用。预览构建在所有平台上默认使用预览通道，因此现有预览安装会继续留在预览通道，直到你明确切换。如果旧预览构建拒绝 `herdr channel set stable`,请先在预览通道运行一次 `herdr update`,再重试切换通道。
+第一版 fork 稳定发布之后，Windows 的常规使用建议选择稳定版。预览版能更早获得修复,但可能出现回归,因此只有在接受这一取舍时才应主动启用。预览构建在所有平台上默认使用预览通道，因此现有预览安装会继续留在预览通道，直到你明确切换。如果旧预览构建拒绝 `herdr channel set stable`,请先在预览通道运行一次 `herdr update`,再重试切换通道。
 
 默认情况下,`herdr update` 会安装新二进制文件,并让端点第 1 代服务器及其窗格进程继续运行。再次启动 Herdr 即可用更新后的客户端重新连接。纯客户端改动会立即生效。新的服务器端操作会保持不可用,直到对应服务器更新并重启;客户端会显示通知,而不会断开连接。只有早于端点第 1 代的服务器需要在更新时再停止最后一次。
 
@@ -168,7 +168,7 @@ herdr update --handoff
 
 ## Android 与 Termux
 
-Android 上的原生 Termux 通过 fork 维护的 Termux 构建支持 aarch64。Termux 安装流程需要 `curl`、`awk` 和 SHA-256 工具，并且该目标禁用了自更新。使用 `HERDR_CHANNEL=preview` 或 `--channel preview` 显式选择预览通道；安装器会解析所选清单，绝不会隐式切换通道。支持的环境、安装与更新步骤、构建要求、限制和验证方法见 [Android 与 Termux](/zh-cn/docs/android-termux/)。
+Android 上的原生 Termux 通过 fork 维护的 Termux 构建支持 aarch64。Termux 安装流程需要 `curl`、`awk` 和 SHA-256 工具，并且该目标禁用了自更新。在第一版 fork 稳定发布替换导入的上游基线之前，稳定通道受阻，Termux 仅在预览通道提供 fork 产物。使用 `HERDR_CHANNEL=preview` 或 `--channel preview` 显式选择预览通道；安装器会解析所选清单，强制执行 fork 来源的稳定通道门控，且绝不会隐式切换通道。支持的环境、安装与更新步骤、构建要求、限制和验证方法见 [Android 与 Termux](/zh-cn/docs/android-termux/)。
 
 ## 系统要求
 
