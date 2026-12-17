@@ -2863,7 +2863,7 @@ fn remote_release_asset(asset_key: &str) -> io::Result<RemoteReleaseAsset> {
             serde_json::from_slice(&manifest_bytes).map_err(|err| {
                 io::Error::other(format!("failed to parse preview manifest JSON: {err}"))
             })?;
-        return remote_preview_asset(&manifest, &build_id, asset_key);
+        return remote_preview_asset(&manifest, build_id, asset_key);
     }
 
     let current_version = current_version();
